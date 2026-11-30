@@ -9,7 +9,7 @@ if (!defined('ABSPATH')) { exit; }
  * برای تغییر: فهرست رو ویرایش کن و AP_VEHICLE_SEED_VERSION رو یکی بالا ببر.
  */
 
-define('AP_VEHICLE_SEED_VERSION', '16');
+define('AP_VEHICLE_SEED_VERSION', '17');
 
 function ap_vehicle_seed_data() {
     /* منبع: دیوار (divar.ir) ← خودرو ← برند و تیپ، آبان ۱۴۰۵. هر مدل: [نام نمایشی, اسلاگ, سال شروع, سال پایان, تیپ‌ها]
@@ -538,7 +538,7 @@ function ap_vehicle_seed_data() {
         ['JETOUR (جتور)', 'jetour', [
             ['Traveler T2 (تراولر تی ۲)', 'traveler-t2', 1403, 1405],
         ]],
-        /* ---------- خودروهای داخلی (ایران‌خودرو، سایپا/پارس‌خودرو، زامیاد، بهمن، سیتروئنِ سایپا) ----------
+        /* ---------- خودروهای داخلی (ایران‌خودرو، سایپا/پارس‌خودرو، سیتروئنِ سایپا) — فقط سواری؛ به خواستِ مالک خودروی باری (وانت/پیکاپ، زامیاد، کاپرا) اضافه نمی‌شه ----------
            نامِ فارسیِ داخلِ پرانتز همون چیزیه که توی عنوانِ محصول میاد («لنت ترمز جلو پراید ۱۳۱»)، پس کامل و گویا نوشته شده.
            پژو ۲۰۶/۲۰۷/۴۰۵/پارس و تندر ۹۰/ساندرو مثلِ دیوار زیرِ برندِ خودشون (پژو، رنو) هستن. */
         ['IKCO (ایران خودرو)', 'ikco', [
@@ -552,17 +552,13 @@ function ap_vehicle_seed_data() {
             ['Runna Plus (رانا پلاس)', 'runna-plus', 1398, 1405, ['base' => 'ساده', 'panorama' => 'پانوراما']],
             ['Tara (تارا)', 'tara', 1400, 1405, ['manual-v1' => 'دنده‌ای V1', 'manual-v1-plus' => 'دنده‌ای V1 پلاس', 'auto-v4' => 'اتوماتیک V4', 'auto-v4-lx' => 'اتوماتیک V4 LX']],
             ['Rira (ری‌را)', 'rira', 1403, 1405],
-            ['Arisun (وانت آریسان)', 'arisun', 1394, 1400],
-            ['Arisun 2 (وانت آریسان ۲)', 'arisun-2', 1400, 1405],
             ['Paykan (پیکان)', 'paykan', 1346, 1384, ['petrol' => 'بنزینی', 'cng' => 'دوگانه‌سوز']],
-            ['Paykan Pickup (وانت پیکان)', 'paykan-pickup', 1348, 1394, ['petrol' => 'بنزینی', 'cng' => 'دوگانه‌سوز']],
         ]],
         ['SAIPA (سایپا)', 'saipa', [
             ['Pride 111 (پراید ۱۱۱)', 'pride-111', 1388, 1399, ['se' => 'SE', 'sx' => 'SX', 'ex' => 'EX', 'sl' => 'SL']],
             ['Pride 131 (پراید ۱۳۱)', 'pride-131', 1387, 1399, ['se' => 'SE', 'sx' => 'SX', 'ex' => 'EX', 'sl' => 'SL', 'tl' => 'TL', 'le' => 'LE', 'cng' => 'دوگانه‌سوز']],
             ['Pride 132 (پراید ۱۳۲)', 'pride-132', 1386, 1397, ['base' => 'ساده', 'se' => 'SE', 'sx' => 'SX', 'ex' => 'EX', 'sl' => 'SL']],
             ['Pride 141 (پراید ۱۴۱)', 'pride-141', 1382, 1391, ['base' => 'ساده', 'se' => 'SE', 'sx' => 'SX', 'ex' => 'EX', 'sl' => 'SL']],
-            ['Pride 151 Pickup (وانت پراید ۱۵۱)', 'pride-151', 1390, 1405, ['se' => 'SE', 'gx' => 'GX', 'plus' => 'پلاس']],
             ['Pride Saba (پراید صبا صندوق‌دار)', 'pride-saba', 1372, 1389, ['carburetor' => 'کاربراتوری', 'injection' => 'انژکتوری']],
             ['Pride Nasim (پراید نسیم هاچبک)', 'pride-nasim', 1372, 1387, ['carburetor' => 'کاربراتوری', 'injection' => 'انژکتوری']],
             ['Pride Safari (پراید سفری)', 'pride-safari', 1378, 1385],
@@ -576,18 +572,6 @@ function ap_vehicle_seed_data() {
             ['Aria (آریا)', 'aria', 1403, 1405],
             ['Cadila (کادیلا)', 'cadila', 1403, 1405],
         ]],
-        ['ZAMYAD (زامیاد)', 'zamyad', [
-            ['Z24 Pickup (وانت نیسان زامیاد)', 'z24', 1349, 1405, ['petrol' => 'بنزینی', 'cng' => 'دوگانه‌سوز', 'diesel' => 'دیزل']],
-            ['Z24 Extended (وانت زامیاد اکستند)', 'z24-extended', 1403, 1405],
-            ['Padra (پادرا)', 'padra', 1394, 1405, ['base' => 'ساده', 'plus' => 'پلاس']],
-            ['Karoon (وانت کارون)', 'karoon', 1401, 1405],
-            ['Shooka (وانت شوکا)', 'shooka', 1398, 1404],
-        ]],
-        ['BAHMAN (بهمن)', 'bahman', [
-            ['Capra (پیکاپ کاپرا)', 'capra', 1391, 1398, ['single-cab' => 'تک کابین', 'double-cab' => 'دو کابین']],
-            ['Capra 2 (پیکاپ کاپرا ۲)', 'capra-2', 1398, 1403],
-            ['Inroads (پیکاپ اینرودز)', 'inroads', 1401, 1405],
-        ]],
         ['CITROEN (سیتروئن)', 'citroen', [
             ['Xantia (زانتیا)', 'xantia', 1380, 1389, ['1800cc' => '1800cc', '2000cc' => '2000cc']],
             ['C3 (سیتروئن C3)', 'citroen-c3', 1397, 1405],
@@ -598,7 +582,9 @@ function ap_vehicle_seed_data() {
 }
 
 /* برندهای داخلی: توی عنوان/سئوی محصول نامِ فارسیِ مدل میاد (پراید ۱۳۱، سمند) نه «برند + نامِ انگلیسی» */
-function ap_vehicle_domestic_brands() { return ['ikco', 'saipa', 'zamyad', 'bahman', 'citroen']; }
+function ap_vehicle_domestic_brands() { return ['ikco', 'saipa', 'citroen']; }
+/* برندهای باری که در نسخه‌ی ۱۶ اضافه و به خواستِ مالک حذف شدن؛ اگه روی سایت ساخته شده باشن پاک می‌شن */
+function ap_vehicle_removed_brands() { return ['zamyad', 'bahman']; }
 
 /* پیدا کردن با اسلاگ (یا اسلاگِ پیشوندخورده با والد) زیر همون والد؛ نبود، ساخته می‌شه؛ بود، اسمش به‌روز می‌شه. */
 /* «اسلاگِ کوتاه» هر سطح (همونی که توی فهرست نوشته شده، مثل 1392 یا auto-2000) برای پیوندِ تمیز:
@@ -692,6 +678,13 @@ add_action('admin_init', function () {
     }
     clean_term_cache([], 'ap_vehicle');
 
+    foreach (ap_vehicle_removed_brands() as $gone) {
+        $t = get_term_by('slug', $gone, 'ap_vehicle');
+        if (!$t || (int) $t->parent !== 0) continue;
+        $sub = get_term_children($t->term_id, 'ap_vehicle');
+        if (!is_wp_error($sub)) foreach ($sub as $x) wp_delete_term($x, 'ap_vehicle');
+        wp_delete_term($t->term_id, 'ap_vehicle');
+    }
     foreach (ap_vehicle_seed_data() as [$brand, $bslug, $models]) {
         $bid = ap_vehicle_seed_term($brand, $bslug, 0);
         if (!$bid) continue;

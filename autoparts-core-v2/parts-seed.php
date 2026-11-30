@@ -240,6 +240,7 @@ function ap_parts_seed_jobs() {
     /* خودروهای داخلی (آذر ۱۴۰۵) — همیشه آخرِ فهرست:
        ۱) برندهای داخلی: همه‌ی قطعه‌ها + کالاهای مصرفی
        ۲) مدل‌های ساختِ داخلِ پژو و رنو (برندشون توی $skip هست و فقط مصرفی/باتری داشتن): بقیه‌ی قطعه‌ها */
+    $GLOBALS['ap_parts_late_start'] = count($jobs);   /* شماره‌ی اولین کارِ این بخش */
     $lateModels = [
         'peugeot' => ['p206', 'p207i', 'p405', 'pars', 'rd', 'rdi', 'roa'],
         'renault' => ['tondar-90', 'tondar-90-plus', 'pars-tondar', 'sandero', 'sandero-stepway'],
@@ -395,6 +396,31 @@ add_action('init', function () {
     update_option('ap_consumables_seed_v1', time(), false);
     update_option('ap_parts_seed_pending', 1, false);
 }, 6);
+/* یک‌بار: خودروهای باری (زامیاد، بهمن، وانت‌های آریسان/پیکان/پراید ۱۵۱) از فهرست حذف شدن.
+   - شمارنده‌ی پیشرفت به اولِ بخشِ داخلی برمی‌گرده (شماره‌ی کارهای اون بخش جابه‌جا شده؛ موجودها دوباره ساخته نمی‌شن)
+   - محصولاتِ خودکارِ اون مدل‌ها (اگه ساخته شده باشن) دسته‌دسته در پیشخوان/کرون پاک می‌شن؛ فقط با کلیدِ ساختِ خودکار (_ap_seed_key). */
+add_action('init', function () {
+    $st = get_option('ap_cargo_cleanup_v1');
+    if ($st === 'done') return;
+    if (!$st) {
+        ap_parts_seed_jobs();
+        $state = get_option('ap_parts_seed', []);
+        $start = (int) ($GLOBALS['ap_parts_late_start'] ?? 0);
+        if (is_array($state) && (int) ($state['done'] ?? 0) > $start) { $state['done'] = $start; update_option('ap_parts_seed', $state, false); }
+        update_option('ap_parts_seed_pending', 1, false);
+        update_option('ap_cargo_cleanup_v1', 'run', false);
+    }
+    if (!is_admin() && !wp_doing_cron()) return;
+    global $wpdb;
+    $where = [];
+    foreach (['zamyad-', 'bahman-', 'ikco-arisun-', 'ikco-paykan-pickup-', 'saipa-pride-151-'] as $pre) $where[] = $wpdb->prepare('meta_value LIKE %s', $wpdb->esc_like($pre) . '%');
+    $ids = $wpdb->get_col("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_ap_seed_key' AND (" . implode(' OR ', $where) . ') LIMIT 60');
+    if (!$ids) { update_option('ap_cargo_cleanup_v1', 'done', false); return; }
+    @set_time_limit(120);
+    foreach ($ids as $id) { if (get_post_type((int) $id) === 'ap_product') wp_delete_post((int) $id, true); else delete_post_meta((int) $id, '_ap_seed_key'); }
+    delete_transient('ap_products_cache_v3');
+    if (function_exists('ap_pub_cache_clear')) ap_pub_cache_clear();
+}, 7);
 /* یک‌بار: خودروهای داخلی اضافه شدن؛ ساختِ خودکار دوباره فعال بشه */
 add_action('init', function () {
     if (get_option('ap_domestic_seed_v1')) return;
