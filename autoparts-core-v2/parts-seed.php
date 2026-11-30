@@ -154,15 +154,31 @@ function ap_parts_seed_en() {
         'tires' => 'Tires', 'engine-oil' => 'Engine Oil', 'coolant' => 'Coolant (Antifreeze)', 'brake-fluid' => 'Brake Fluid',
     ];
 }
+/* نامِ خودرو در متنِ فارسی: «چری Tiggo 7»؛ برای برندهای داخلی نامِ فارسیِ خودِ مدل («پراید ۱۳۱»، «سمند»)
+   که مردم همون رو جستجو می‌کنن. برای برندهای قبلی خروجی دقیقاً مثلِ قبله (تشخیصِ تکراری با عنوان به هم نمی‌خوره). */
+function ap_parts_car_label($brand, $model) {
+    static $dom = null;
+    if ($dom === null) {
+        $dom = [];
+        $slugs = function_exists('ap_vehicle_domestic_brands') ? ap_vehicle_domestic_brands() : [];
+        foreach (ap_vehicle_seed_data() as $b) if (in_array($b[1], $slugs, true)) $dom[$b[0]] = 1;
+    }
+    $modelEn = trim(preg_replace('/\s*\(.+\)\s*/u', '', $model));
+    if (isset($dom[$brand]) && preg_match('/\((.+)\)/u', $model, $m)) return $m[1];
+    $brandFa = preg_match('/\((.+)\)/u', $brand, $m) ? $m[1] : $brand;
+    return "$brandFa $modelEn";
+}
 /* عنوانِ دوزبانه: «لنت ترمز جلو چری Tiggo 7 | Chery Tiggo 7 Front Brake Pads» */
+/* داخلی: «لنت ترمز جلو پراید ۱۳۱ | Saipa Pride 131 Front Brake Pads» */
 function ap_parts_seed_title($brand, $model, $pslug, $pname) {
     $brandFa = preg_match('/\((.+)\)/u', $brand, $m) ? $m[1] : $brand;
     $modelEn = trim(preg_replace('/\s*\(.+\)\s*/u', '', $model));
     $brandEn = trim(preg_replace('/\s*\(.+\)\s*/u', '', $brand));
     if ($brandEn === strtoupper($brandEn) && strlen($brandEn) > 3) $brandEn = ucwords(strtolower($brandEn));   /* CHERY → Chery (MVM/JAC/KMC همون می‌مونن) */
     $brandEn = strtr($brandEn, ['Ssangyong' => 'SsangYong', 'Kg Mobility' => 'KG Mobility']);
+    $brandEn = strtr($brandEn, ['Ikco' => 'IKCO']);
     $en = ap_parts_seed_en()[$pslug] ?? '';
-    $fa = "$pname $brandFa $modelEn";
+    $fa = "$pname " . ap_parts_car_label($brand, $model);
     $enFull = trim((stripos($modelEn, $brandEn) === 0 ? '' : "$brandEn ") . "$modelEn $en");
     return ['fa' => $fa, 'full' => $en ? "$fa | $enFull" : $fa];
 }
@@ -190,8 +206,11 @@ function ap_parts_seed_jobs() {
     $jobs = [];
     /* برندهایی که فعلاً محصولِ خودکار نمی‌گیرن (فقط فهرستِ خودرو)؛ با ۱۳ هزار محصول، بارگذاریِ یکجای فروشگاه از توانِ هاست بیرون می‌زنه */
     $skip = ['mercedes-benz', 'bmw', 'volkswagen', 'toyota', 'lexus', 'nissan', 'mazda', 'mitsubishi', 'suzuki', 'hyundai', 'kia', 'renault', 'peugeot', 'mg', 'geely', 'jetour'];
+    /* برندهای داخلی بعداً اضافه شدن؛ کارهاشون «تهِ فهرست» میاد (پایین) تا شماره‌ی کارهای قبلی جابه‌جا نشه
+       و شمارنده‌ی پیشرفت از همون‌جایی که بود ادامه بده. */
+    $late = function_exists('ap_vehicle_domestic_brands') ? ap_vehicle_domestic_brands() : [];
     foreach (ap_vehicle_seed_data() as [$brand, $bslug, $models]) {
-        if (in_array($bslug, $skip, true)) continue;
+        if (in_array($bslug, $skip, true) || in_array($bslug, $late, true)) continue;
         foreach ($models as $model_row) {
             [$model, $mslug, $from, $to] = $model_row;
             $ev = ap_parts_is_ev($bslug, $mslug, $model_row ?? null);
@@ -207,6 +226,7 @@ function ap_parts_seed_jobs() {
     /* کالاهای مصرفی برای «همه‌ی» برندها (حتی برندهای $skip که قطعه‌ی خودکار ندارن)؛ برای اون‌ها باتری هم اینجا ساخته می‌شه */
     $battery = null; foreach (ap_parts_seed_list() as $pp) if ($pp[0] === 'car-battery') $battery = $pp;
     foreach (ap_vehicle_seed_data() as [$brand, $bslug, $models]) {
+        if (in_array($bslug, $late, true)) continue;
         $extra = (in_array($bslug, $skip, true) && $battery) ? [$battery] : [];
         foreach ($models as $model_row) {
             [$model, $mslug, $from, $to] = $model_row;
@@ -215,6 +235,26 @@ function ap_parts_seed_jobs() {
                 if ($ev && in_array($part[0], ap_parts_engine_only(), true)) continue;
                 $jobs[] = [$brand, $bslug, $model, $mslug, $from, $to, $part];
             }
+        }
+    }
+    /* خودروهای داخلی (آذر ۱۴۰۵) — همیشه آخرِ فهرست:
+       ۱) برندهای داخلی: همه‌ی قطعه‌ها + کالاهای مصرفی
+       ۲) مدل‌های ساختِ داخلِ پژو و رنو (برندشون توی $skip هست و فقط مصرفی/باتری داشتن): بقیه‌ی قطعه‌ها */
+    $lateModels = [
+        'peugeot' => ['p206', 'p207i', 'p405', 'pars', 'rd', 'rdi', 'roa'],
+        'renault' => ['tondar-90', 'tondar-90-plus', 'pars-tondar', 'sandero', 'sandero-stepway'],
+    ];
+    foreach (ap_vehicle_seed_data() as [$brand, $bslug, $models]) {
+        $isLate = in_array($bslug, $late, true);
+        if (!$isLate && !isset($lateModels[$bslug])) continue;
+        foreach ($models as $model_row) {
+            [$model, $mslug, $from, $to] = $model_row;
+            if (!$isLate && !in_array($mslug, $lateModels[$bslug], true)) continue;
+            foreach (ap_parts_seed_list() as $part) {
+                if (!$isLate && $part[0] === 'car-battery') continue;   /* باتریِ این‌ها قبلاً با مصرفی‌ها ساخته شده */
+                $jobs[] = [$brand, $bslug, $model, $mslug, $from, $to, $part];
+            }
+            if ($isLate) foreach (ap_parts_consumables_list() as $part) $jobs[] = [$brand, $bslug, $model, $mslug, $from, $to, $part];
         }
     }
     return $jobs;
@@ -255,6 +295,7 @@ function ap_parts_seed_create($job) {
     $brandFa = preg_match('/\((.+)\)/u', $brand, $m) ? $m[1] : $brand;
     $modelEn = trim(preg_replace('/\s*\(.+\)\s*/u', '', $model));
     $brandEn = trim(preg_replace('/\s*\(.+\)\s*/u', '', $brand));
+    $car = ap_parts_car_label($brand, $model);   /* «چری Tiggo 7» یا «پراید ۱۳۱» */
     $yearsFa = strtr("$from تا $to", ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
 
     $title = ap_parts_seed_title($brand, $model, $pslug, $pname)['full'];
@@ -265,9 +306,9 @@ function ap_parts_seed_create($job) {
         . '<li>سال ساخت: ' . esc_html($yearsFa) . '</li></ul>'
         . (in_array($pslug, array_column(ap_parts_consumables_list(), 0), true)
             ? '<h3>انتخابِ گزینه‌ی درست</h3><ul>'
-              . '<li>' . esc_html($pslug === 'tires' ? 'سایز را از روی دیواره‌ی لاستیکِ فعلی یا برچسبِ داخلِ درِ راننده بخوانید؛ در ' . "$brandFa $modelEn" . ' بسته به سال و تیپ، سایزِ رینگ می‌تواند متفاوت باشد.'
+              . '<li>' . esc_html($pslug === 'tires' ? 'سایز را از روی دیواره‌ی لاستیکِ فعلی یا برچسبِ داخلِ درِ راننده بخوانید؛ در ' . $car . ' بسته به سال و تیپ، سایزِ رینگ می‌تواند متفاوت باشد.'
                   : ($pslug === 'car-battery' ? 'آمپر و جهتِ قطب‌ها را از روی برچسبِ باتریِ فعلی بخوانید و همان را انتخاب کنید.'
-                  : ($pslug === 'engine-oil' ? 'گرانروی و استانداردِ روغن را مطابقِ دفترچه‌ی ' . "$brandFa $modelEn" . ' انتخاب کنید.'
+                  : ($pslug === 'engine-oil' ? 'گرانروی و استانداردِ روغن را مطابقِ دفترچه‌ی ' . $car . ' انتخاب کنید.'
                   : 'نوع و استاندارد را مطابقِ دفترچه یا برچسبِ روی مخزن انتخاب کنید.'))) . '</li>'
               . '<li>اگه مطمئن نیستید، مدل، تیپ و سالِ خودرو یا عکسِ کالای فعلی را برای ما بفرستید تا گزینه‌ی درست را پیشنهاد بدیم.</li>'
               . '<li>قیمت بر اساسِ برند و مشخصه‌ی انتخابی متفاوت است؛ برای استعلام تماس بگیرید.</li></ul>'
@@ -288,12 +329,12 @@ function ap_parts_seed_create($job) {
     update_post_meta($pid, '_ap_seed_key', $slug);
     update_post_meta($pid, '_ap_price', 0);
     update_post_meta($pid, '_ap_short_desc', $short);
-    update_post_meta($pid, '_ap_spec', "مناسب $brandFa $modelEn ($yearsFa)");
+    update_post_meta($pid, '_ap_spec', "مناسب $car ($yearsFa)");
     update_post_meta($pid, '_ap_icon', $icon);
     update_post_meta($pid, '_ap_color', '#ff3b4e');
-    update_post_meta($pid, 'rank_math_focus_keyword', "$pname $modelEn");
-    update_post_meta($pid, 'rank_math_title', "خرید $pname $brandFa $modelEn | قیمت و مشخصات %sep% %sitename%");
-    update_post_meta($pid, 'rank_math_description', mb_substr("خرید $pname $brandFa $modelEn مدل $yearsFa با ضمانت اصالت و ارسال سریع. $short", 0, 158));
+    update_post_meta($pid, 'rank_math_focus_keyword', $car === "$brandFa $modelEn" ? "$pname $modelEn" : "$pname $car");
+    update_post_meta($pid, 'rank_math_title', "خرید $pname $car | قیمت و مشخصات %sep% %sitename%");
+    update_post_meta($pid, 'rank_math_description', mb_substr("خرید $pname $car مدل $yearsFa با ضمانت اصالت و ارسال سریع. $short", 0, 158));
 
     $cat = ap_parts_seed_cat($cslug, $cname);
     if ($cat) wp_set_post_terms($pid, [$cat], 'ap_cat');
@@ -352,6 +393,12 @@ add_action('ap_parts_seed_tick', function () {
 add_action('init', function () {
     if (get_option('ap_consumables_seed_v1')) return;
     update_option('ap_consumables_seed_v1', time(), false);
+    update_option('ap_parts_seed_pending', 1, false);
+}, 6);
+/* یک‌بار: خودروهای داخلی اضافه شدن؛ ساختِ خودکار دوباره فعال بشه */
+add_action('init', function () {
+    if (get_option('ap_domestic_seed_v1')) return;
+    update_option('ap_domestic_seed_v1', time(), false);
     update_option('ap_parts_seed_pending', 1, false);
 }, 6);
 /* وقتی نسخه‌ی فهرست بالا می‌ره (قطعه/مدل جدید)، دوباره فعال بشه */
