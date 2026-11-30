@@ -2814,9 +2814,30 @@ function wireProductCards(container){
    ست شده باشه، هر لیستی که روی گرید رندر می‌شه فقط قطعاتِ سازگار با همون خودرو
    رو نشون می‌ده — چه از چیپ دسته‌ها بیاد، چه از فیلتر پیشرفته، چه از سرچ. */
 let selectedVehicle = null;      // { slug, label }
+/* اسلاگِ والدهای خودروی انتخاب‌شده (از روی درختِ خودروها)؛ برای هر انتخاب یک‌بار حساب می‌شه */
+let _vehAncCache = { slug: null, list: [] };
+function selectedVehicleAncestors(){
+  const slug = selectedVehicle && selectedVehicle.slug;
+  if(_vehAncCache.slug === slug && (_vehAncCache.list.length || !VEHICLES.length)) return _vehAncCache.list;
+  const list = [];
+  const byId = {};
+  VEHICLES.forEach(v => { byId[v.id] = v; });
+  let cur = VEHICLES.find(v => v.slug === slug);
+  let guard = 0;
+  while(cur && cur.parent && byId[cur.parent] && guard++ < 12){ cur = byId[cur.parent]; list.push(cur.slug); }
+  _vehAncCache = { slug, list };
+  return list;
+}
+/* محصول به «مدل» وصله؛ لیستِ محصولات فقط همون مدل و والدهاش (برند) رو داره (p.vehicles) و ترم‌های
+   وصل‌شده جدا در p.vt میان. پس با انتخابِ برند/مدل مستقیم پیدا می‌شه، و با انتخابِ تیپ/سال
+   (زیرمجموعه‌ی مدل) از روی والدهای همون انتخاب. */
 function productFitsVehicle(p){
   if(!selectedVehicle) return true;
-  return (p.vehicles || []).includes(selectedVehicle.slug);
+  const vs = p.vehicles || [];
+  if(vs.includes(selectedVehicle.slug)) return true;
+  const vt = p.vt || [];
+  if(!vt.length) return false;
+  return selectedVehicleAncestors().some(a => vt.includes(a));
 }
 function render(list){
   const finalList = selectedVehicle ? list.filter(productFitsVehicle) : list;
@@ -3314,8 +3335,16 @@ document.getElementById('apRetryBtn')?.addEventListener('click', ()=> window.loc
    مخفی می‌کنه تا محتوایی که احتمالاً از قبل رندر شده، پشتِ Overlay قایم نمونه. */
 setTimeout(hideLoadingOverlay, 8000);
 
+/* گرفتنِ JSON با تلاشِ دوباره: روی اینترنتِ ضعیف یا خطای لحظه‌ایِ سرور، به‌جای این‌که محصولات اصلاً
+   بالا نیان، تا ۳ بار دیگه (با فاصله‌ی ۱، ۲.۵ و ۵ ثانیه) امتحان می‌شه. */
+function fetchJsonRetry(url, tries){
+  const waits = [1000, 2500, 5000];
+  const attempt = (n) => fetch(url).then(r => { if(!r.ok) throw new Error('http ' + r.status); return r.json(); })
+    .catch(err => { if(n >= tries) throw err; return new Promise(res => setTimeout(res, waits[Math.min(n, waits.length - 1)])).then(() => attempt(n + 1)); });
+  return attempt(0);
+}
 function loadProducts(){
-  fetch(window.AP_API_URL + '?action=products').then(r => r.json()).then(data => {
+  fetchJsonRetry(window.AP_API_URL + '?action=products', 3).then(data => {
     if (data && data.success && Array.isArray(data.products)) {
       PRODUCTS.length = 0;
       data.products.forEach(p => PRODUCTS.push({
@@ -3324,7 +3353,7 @@ function loadProducts(){
         badges: Array.isArray(p.badges) && p.badges.length ? p.badges : (p.badge ? [p.badge] : []), url: p.url || null,
         image: p.image || null, images: p.images || (p.image ? [p.image] : []),
         shortDesc: p.shortDesc || '', description: p.description || '',
-        oem: p.oem || '', vehicles: Array.isArray(p.vehicles) ? p.vehicles : [],
+        oem: p.oem || '', vehicles: Array.isArray(p.vehicles) ? p.vehicles : [], vt: Array.isArray(p.vt) ? p.vt : [],
         variantPrices: (p.variantPrices && typeof p.variantPrices === 'object') ? p.variantPrices : {},
         colors: p.colors || [], storages: p.storages || [], variantGroups: p.variantGroups || []
       }));
@@ -3368,7 +3397,7 @@ function loadProducts(){
 }
 loadProducts();
 
-fetch(window.AP_API_URL + '?action=categories').then(r => r.json()).then(data => {
+fetchJsonRetry(window.AP_API_URL + '?action=categories', 3).then(data => {
   if(data && data.success && Array.isArray(data.categories)){
     CATS = data.categories;
     renderChips();
@@ -3588,7 +3617,7 @@ function cpPreselectFromUrl(){
   if(!SINGLE_VIEW_ID && PRODUCTS.length){ render(PRODUCTS); }
 }
 
-fetch(window.AP_API_URL + '?action=vehicles').then(r => r.json()).then(data => {
+fetchJsonRetry(window.AP_API_URL + '?action=vehicles', 3).then(data => {
   if(data && data.success && Array.isArray(data.vehicles)){
     VEHICLES = data.vehicles;
     renderVehiclePicker();
@@ -3697,7 +3726,7 @@ function renderRelatedArticlesFor(productTitle){
   `;
 }
 
-fetch(window.AP_API_URL + '?action=articles').then(r => r.json()).then(data => {
+fetchJsonRetry(window.AP_API_URL + '?action=articles', 3).then(data => {
   if(data && data.success && Array.isArray(data.articles)){
     ARTICLES = data.articles;
     renderArticlesGrid();

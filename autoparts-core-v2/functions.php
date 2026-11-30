@@ -4542,14 +4542,26 @@ add_action('admin_init', function () {
 }, 30);
 
 /* پاک کردنِ فایل‌های آماده‌ی مسیرِ سریعِ api.php (لیستِ محصولات/دسته‌ها/مقاله‌ها) */
+/* فایل پاک نمی‌شه (وگرنه بازدیدکننده‌ی بعدی باید منتظرِ ساختِ کلِ لیست بمونه)؛ فقط نشانه‌ی «.dirty» می‌خوره و
+   api.php نسخه‌ی موجود رو می‌ده و پشتِ صحنه تازه‌اش می‌کنه. اگه تغییر از پیشخوان/پنلِ مدیریت بوده، آخرِ همین
+   درخواست یک صدا زدنِ بی‌انتظار به api.php می‌ره تا تازه‌سازی منتظرِ بازدیدکننده‌ی بعدی نمونه. */
 function ap_pub_cache_clear($which = null) {
-    static $done = [];
+    static $done = [], $hooked = false;
     $dir = dirname(get_template_directory(), 2) . '/uploads/ap-data/cache';
     foreach ((array) ($which ?: ['products', 'categories', 'vehicles', 'articles']) as $a) {
         if (isset($done[$a])) continue;
         $done[$a] = true;
-        @unlink($dir . '/' . $a . '.json'); @unlink($dir . '/' . $a . '.json.gz');
+        if (is_file($dir . '/' . $a . '.json')) @touch($dir . '/' . $a . '.json.dirty');
     }
+    /* فقط وقتی تغییر از پیشخوان یا پنلِ مدیریتِ سایت (api.php) بوده؛ نه در کران و نه در بازدیدِ معمولیِ صفحه‌ها */
+    $fromPanel = is_admin() || basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) === 'api.php';
+    if ($hooked || !$fromPanel || (function_exists('wp_doing_cron') && wp_doing_cron()) || !function_exists('wp_remote_get')) return;
+    $hooked = true;
+    add_action('shutdown', function () use (&$done) {
+        foreach (array_keys($done) as $a) {
+            wp_remote_get(get_template_directory_uri() . '/api.php?action=' . $a, ['blocking' => false, 'timeout' => 0.01, 'sslverify' => false]);
+        }
+    }, 99);
 }
 add_action('delete_transient_ap_products_cache_v3', function () { ap_pub_cache_clear(['products']); });
 add_action('delete_transient_ap_categories_cache_v1', function () { ap_pub_cache_clear(['products', 'categories']); });

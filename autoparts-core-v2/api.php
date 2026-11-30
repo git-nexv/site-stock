@@ -27,34 +27,81 @@ function ap_pub_cache_store($action, $json) {
     if (!is_dir($dir) && !@mkdir($dir, 0755, true)) return;
     $f = $dir . '/' . $action . '.json';
     $tmp = $f . '.' . getmypid() . '.tmp';
-    if (@file_put_contents($tmp, $json) !== false) @rename($tmp, $f);
+    /* اول نسخه‌ی فشرده، بعد خودِ فایل (ETag از خودِ فایل ساخته می‌شه) */
     if (function_exists('gzencode') && ($gz = gzencode($json, 6)) !== false && @file_put_contents($tmp, $gz) !== false) @rename($tmp, $f . '.gz');
+    if (@file_put_contents($tmp, $json) !== false) @rename($tmp, $f);
 }
-$ap_pub_ttl = ['products' => 900, 'categories' => 1800, 'vehicles' => 1800, 'articles' => 1800];
+/* «کهنه رو بده، پشتِ صحنه تازه کن» (آذر ۱۴۰۵): قبلاً با هر تغییرِ محصول فایلِ کش پاک می‌شد و بازدیدکننده‌ی بعدی
+   (و همه‌ی کسانی که همزمان می‌اومدن) باید منتظرِ ساختِ دوباره‌ی کلِ چند هزار محصول می‌موندن؛ نتیجه: محصولات دیر
+   یا اصلاً بالا نمی‌اومدن. حالا فایل هیچ‌وقت پاک نمی‌شه: تغییر فقط یک نشانه‌ی «.dirty» می‌ذاره، بازدیدکننده
+   همون لحظه نسخه‌ی موجود رو می‌گیره و «بعد از» تموم شدنِ جواب، همین درخواست (فقط یکی، با قفل) فایل رو تازه می‌کنه. */
+$ap_pub_ttl = ['products' => 3600, 'categories' => 3600, 'vehicles' => 3600, 'articles' => 1800];
+$AP_PUB_BG = false;   /* true = جواب داده شده و این اجرا فقط داره کش رو تازه می‌کنه */
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && count($_GET) === 1 && isset($ap_pub_ttl[$_GET['action'] ?? ''])) {
     $f = AP_PUB_CACHE_DIR . '/' . $_GET['action'] . '.json';
+    $lock = $f . '.lock';
+    $ap_take_lock = function () use ($lock) {
+        $lm = @filemtime($lock);
+        if ($lm && time() - $lm > 600) { @unlink($lock); }   /* قفلِ جامونده از اجرای نیمه‌کاره */
+        $h = @fopen($lock, 'x');
+        if (!$h) return false;
+        fclose($h);
+        register_shutdown_function(function () use ($lock) { @unlink($lock); });
+        return true;
+    };
+    clearstatcache();
     $mt = @filemtime($f);
-    if ($mt && time() - $mt < $ap_pub_ttl[$_GET['action']] && $mt > (int) @filemtime(__FILE__)) {
+    if ($mt) {
+        $age = time() - $mt;
+        $stale = $age >= 45 && ($age >= $ap_pub_ttl[$_GET['action']] || is_file($f . '.dirty') || $mt <= (int) @filemtime(__FILE__));
+        $rebuild = $stale && $ap_take_lock();
         $etag = '"' . $mt . '-' . (int) @filesize($f) . '"';
+        @ignore_user_abort(true);
+        while (ob_get_level() > 0) @ob_end_clean();
         header('ETag: ' . $etag);
         header('Cache-Control: no-cache');
         header('Vary: Accept-Encoding');
-        if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) { http_response_code(304); exit; }
-        while (ob_get_level() > 0) @ob_end_clean();
-        if (stripos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false && is_file($f . '.gz') && !ini_get('zlib.output_compression')) {
-            header('Content-Encoding: gzip'); header('Content-Length: ' . filesize($f . '.gz')); readfile($f . '.gz'); exit;
+        if ($rebuild) header('Connection: close');
+        if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+            http_response_code(304);
+            if ($rebuild) header('Content-Length: 0');
+        } elseif (stripos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false && is_file($f . '.gz') && !ini_get('zlib.output_compression')) {
+            header('Content-Encoding: gzip'); header('Content-Length: ' . filesize($f . '.gz')); readfile($f . '.gz');
+        } else {
+            header('Content-Length: ' . filesize($f)); readfile($f);
         }
-        header('Content-Length: ' . filesize($f)); readfile($f); exit;
+        if (!$rebuild) exit;
+        /* جواب کامل رفت؛ اتصالِ بازدیدکننده بسته می‌شه و ساختِ دوباره ادامه پیدا می‌کنه */
+        if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+        elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+        else @flush();
+        $AP_PUB_BG = true;
+        @unlink($f . '.dirty');   /* تغییری که وسطِ ساخت بیاد دوباره نشانه می‌ذاره و دورِ بعد اعمال می‌شه */
+        @set_time_limit(600);
+        ob_start(function () { return ''; });   /* خروجیِ ادامه‌ی اسکریپت دور ریخته می‌شه */
+    } else {
+        /* هنوز هیچ فایلی نیست (اولین بار): فقط یک درخواست می‌سازه؛ بقیه تا ۲۵ ثانیه منتظرِ همون می‌مونن */
+        if ($ap_take_lock()) {
+            @unlink($f . '.dirty');
+            @set_time_limit(600);
+        } else {
+            for ($i = 0; $i < 25; $i++) {
+                sleep(1); clearstatcache();
+                if (is_file($f)) { header('Cache-Control: no-cache'); header('Content-Length: ' . filesize($f)); readfile($f); exit; }
+            }
+        }
     }
 }
 /* فشرده‌سازیِ پاسخ‌ها (لیست محصولات چند صد کیلوبایته؛ با gzip چند برابر کوچیک‌تر و سریع‌تر روی موبایل) */
 if (!ini_get('zlib.output_compression') && extension_loaded('zlib') && stripos((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false
     && in_array($_GET['action'] ?? '', ['products', 'categories', 'articles', 'list_orders', 'list_customers', 'list_my_orders'], true)) {
-    ob_start('ob_gzhandler');
+    if (!$AP_PUB_BG) ob_start('ob_gzhandler');
 }
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Content-Type');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+if (!headers_sent()) {
+    header('Access-Control-Allow-Origin: *');
+    header('Access-Control-Allow-Headers: Content-Type');
+    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+}
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { exit; }
 
 /* =========================================================================
@@ -159,111 +206,107 @@ if (!function_exists('ap_brand_card_color')) {
     }
 }
 
-function ap_wp_products() {
+/* خروجی: رشته‌ی JSON کاملِ جوابِ products (یا null اگه محصولی نیست).
+   آذر ۱۴۰۵ — برای چند هزار محصول بازنویسی شد:
+   - دیگه توی ترنزینت (دیتابیس) ذخیره نمی‌شه؛ کشِ واقعی همون فایلِ uploads/ap-data/cache/products.json هست.
+   - محصولات دسته‌دسته (۳۰۰ تایی) خونده و همون موقع به JSON تبدیل می‌شن تا حافظه پر نشه.
+   - درختِ دسته/خودرو با یک Query خونده می‌شه (قبلاً برای هر محصول ده‌ها Query می‌رفت).
+   - vehicles = ترمِ وصل‌شده + والدهاش؛ «vt» = فقط ترم‌های وصل‌شده. سال‌ها/تیپ‌های زیرِ مدل دیگه برای هر محصول
+     فرستاده نمی‌شن (حجمِ لیست رو چند برابر می‌کرد)؛ سایت خودش از روی درختِ خودروها تشخیص می‌ده (productFitsVehicle). */
+function ap_wp_products_json() {
     if (!function_exists('get_posts')) { return null; }
+    global $wpdb;
+    @set_time_limit(600);
 
-    /* کش: ساختن این لیست برای صدها محصول (چون هر کدوم چندین متا و ترم و
-       گالری داره) سنگین‌ترین Query سایته. نتیجه‌ی نهایی رو ۱۰ دقیقه کش
-       می‌کنیم و با هر ذخیره/ویرایش محصول (نگاه کن به save_post_ap_product
-       و پاک‌شدن این ترنزینت) بلافاصله باطل می‌شه، پس دیتای بات نمی‌مونه. */
-    $cacheKey = 'ap_products_cache_v3';
-    $cached = get_transient($cacheKey);
-    if (is_array($cached)) return $cached;
+    $tree = [];   /* term_id => [slug, parent] */
+    foreach ((array) $wpdb->get_results("SELECT t.term_id, t.slug, tt.parent FROM {$wpdb->terms} t JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id WHERE tt.taxonomy IN ('ap_cat','ap_vehicle')") as $r) {
+        $tree[(int) $r->term_id] = [(string) $r->slug, (int) $r->parent];
+    }
+    /* اسلاگِ خودِ ترم و بعد والدهاش (از نزدیک به دور) */
+    $chain = function ($id) use (&$tree) {
+        $out = []; $n = 0;
+        while ($id && isset($tree[$id]) && $n++ < 12) { $out[] = $tree[$id][0]; $id = $tree[$id][1]; }
+        return $out;
+    };
 
-    $posts = get_posts([
-        'post_type'              => 'ap_product',
-        'posts_per_page'         => -1,
-        'post_status'            => 'publish',
-        'orderby'                => 'menu_order date',
-        'order'                  => 'ASC',
-        'update_post_term_cache' => true,
-        'update_post_meta_cache' => true,
+    $ids = get_posts([
+        'post_type' => 'ap_product', 'posts_per_page' => -1, 'post_status' => 'publish',
+        'orderby' => 'menu_order date', 'order' => 'ASC', 'fields' => 'ids',
+        'update_post_term_cache' => false, 'update_post_meta_cache' => false,
     ]);
+    if (!$ids) return null;
 
-    /* پیش‌بارگذاریِ دسته‌بندیِ همه‌ی محصولات با یک Query (به‌جای یک Query
-       جدا برای هر محصول) تا مشکل N+1 Query رفع بشه. */
-    $postIds = wp_list_pluck($posts, 'ID');
-    if ($postIds) { update_object_term_cache($postIds, 'ap_product'); }
-
-    $out = [];
-    foreach ($posts as $p) {
-        $slugs   = [];
-        $primary = '';
-        $terms   = function_exists('wp_get_post_terms') ? wp_get_post_terms($p->ID, 'ap_cat') : [];
-        if (!is_wp_error($terms)) {
-            foreach ($terms as $t) {
-                if ($primary === '') { $primary = $t->slug; }
-                $slugs[] = $t->slug;
-                foreach (ap_term_ancestors_slugs($t->term_id, 'ap_cat') as $s) { $slugs[] = $s; }
-            }
-        }
-        $slugs = array_values(array_unique($slugs));
-
-        /* خودرو (برند ← مدل ← سال): مثل دسته‌بندی، اسلاگِ خودِ ترم و همه‌ی والدهاش
-           فرستاده می‌شه تا فیلترِ «انتخاب خودرو» روی سایت با هر سطحی کار کنه. */
-        $vslugs = [];
-        $vterms = function_exists('wp_get_post_terms') ? wp_get_post_terms($p->ID, 'ap_vehicle') : [];
-        if (!is_wp_error($vterms)) {
-            foreach ($vterms as $vt) {
-                $vslugs[] = $vt->slug;
-                foreach (ap_term_ancestors_slugs($vt->term_id, 'ap_vehicle') as $vs) { $vslugs[] = $vs; }
-                /* محصولی که به یک مدل (بدون سال) وصل شده، برای همه‌ی سال‌های اون مدل هم نمایش داده می‌شه. */
-                $kids = get_term_children($vt->term_id, 'ap_vehicle');
-                if (!is_wp_error($kids)) {
-                    foreach ($kids as $kid) { $kt = get_term($kid, 'ap_vehicle'); if ($kt && !is_wp_error($kt)) $vslugs[] = $kt->slug; }
+    $rows = [];
+    foreach (array_chunk($ids, 300) as $chunk) {
+        $posts = get_posts([
+            'post_type' => 'ap_product', 'post_status' => 'publish', 'post__in' => $chunk, 'orderby' => 'post__in',
+            'posts_per_page' => count($chunk), 'update_post_term_cache' => true, 'update_post_meta_cache' => true,
+        ]);
+        foreach ($posts as $p) {
+            $slugs = []; $primary = '';
+            $terms = get_the_terms($p->ID, 'ap_cat');
+            if (is_array($terms)) {
+                foreach ($terms as $t) {
+                    if ($primary === '') { $primary = $t->slug; }
+                    foreach ($chain((int) $t->term_id) as $sl) { $slugs[] = $sl; }
                 }
             }
+            $slugs = array_values(array_unique($slugs));
+
+            $vslugs = []; $vdirect = [];
+            $vterms = get_the_terms($p->ID, 'ap_vehicle');
+            if (is_array($vterms)) {
+                foreach ($vterms as $vt) {
+                    $vdirect[] = $vt->slug;
+                    foreach ($chain((int) $vt->term_id) as $sl) { $vslugs[] = $sl; }
+                }
+            }
+            $vslugs = array_values(array_unique($vslugs));
+
+            $badge = (string) get_post_meta($p->ID, '_ap_badge', true);
+            $img = get_the_post_thumbnail_url($p->ID, 'large');
+            $gallery = ap_gallery_urls($p->ID, $img);
+            $vp = json_decode((string) get_post_meta($p->ID, '_ap_variant_prices', true), true);
+            $vg = json_decode((string) get_post_meta($p->ID, '_ap_variant_groups', true), true);
+            $row = [
+                'id'    => (string) $p->ID,
+                'title' => get_the_title($p),
+                'spec'  => (string) get_post_meta($p->ID, '_ap_spec', true),
+                'price' => (int) get_post_meta($p->ID, '_ap_price', true),
+                /* تاریخِ شمسیِ آخرین ویرایشِ قیمت؛ فقط توی صفحه‌ی خودِ محصول نشون داده می‌شه */
+                'priceUpdated' => function_exists('ap_price_updated_label') ? ap_price_updated_label($p->ID) : '',
+                'color' => ap_brand_card_color(get_post_meta($p->ID, '_ap_color', true)),
+                'ic'    => get_post_meta($p->ID, '_ap_icon', true) ?: 'disc',
+                'badge' => $badge !== '' ? explode('|', $badge)[0] : null,   // سازگاری با نسخه‌های قبلی
+                'badges' => $badge !== '' ? array_values(array_filter(array_map('trim', explode('|', $badge)), 'strlen')) : [],
+                'cat'   => $primary,
+                'cats'  => $slugs,
+                'vehicles' => $vslugs,
+                'vt'    => $vdirect,
+                'oem'   => (string) get_post_meta($p->ID, '_ap_oem_code', true),
+                'url'   => get_permalink($p),
+                'image' => $gallery[0] ?? ($img ?: null),
+                'images' => $gallery,
+                /* نسخه‌ی کوچیک‌ترِ همون عکس برای کارت‌ها (۷۶۸px به‌جای ۱۰۲۴px)؛ روی گوشی سریع‌تر لود می‌شه */
+                'thumb' => function_exists('ap_card_thumb_url') ? (ap_card_thumb_url($p->ID) ?: ($gallery[0] ?? ($img ?: null))) : null,
+                'shortDesc' => (string) get_post_meta($p->ID, '_ap_short_desc', true),
+                'colors' => array_values(array_filter(array_map('trim', explode(',', (string) get_post_meta($p->ID, '_ap_colors', true))))),
+                'storages' => array_values(array_filter(array_map('trim', explode(',', (string) get_post_meta($p->ID, '_ap_storages', true))))),
+                /* قیمتِ جداگانه‌ی هر متغیر: {"گروه||گزینه": قیمت} */
+                'variantPrices' => (is_array($vp) && $vp) ? $vp : (object) [],
+                'variantGroups' => is_array($vg) ? $vg : [],
+                /* توضیحاتِ کامل فقط توی صفحه‌ی خودِ محصول لازمه؛ توی لیست یه خلاصه‌ی کوتاه کافیه */
+                'description' => wp_trim_words(wp_strip_all_tags($p->post_content), 40),
+            ];
+            $enc = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($enc !== false) $rows[] = $enc;
         }
-        $vslugs = array_values(array_unique($vslugs));
-
-        $badge = get_post_meta($p->ID, '_ap_badge', true);
-        $img = get_the_post_thumbnail_url($p->ID, 'large');
-        $gallery = ap_gallery_urls($p->ID, $img);
-        $out[] = [
-            'id'    => (string) $p->ID,
-            'title' => get_the_title($p),
-            'spec'  => (string) get_post_meta($p->ID, '_ap_spec', true),
-            'price' => (int) get_post_meta($p->ID, '_ap_price', true),
-            /* تاریخِ شمسیِ آخرین ویرایشِ قیمت؛ فقط توی صفحه‌ی خودِ محصول نشون داده می‌شه */
-            'priceUpdated' => function_exists('ap_price_updated_label') ? ap_price_updated_label($p->ID) : '',
-            'color' => ap_brand_card_color(get_post_meta($p->ID, '_ap_color', true)),
-            'ic'    => get_post_meta($p->ID, '_ap_icon', true) ?: 'disc',
-            'badge' => $badge !== '' ? explode('|', $badge)[0] : null,   // سازگاری با نسخه‌های قبلی
-            'badges' => $badge !== '' ? array_values(array_filter(array_map('trim', explode('|', $badge)), 'strlen')) : [],
-            'cat'   => $primary,
-            'cats'  => $slugs,
-            'vehicles' => $vslugs,
-            'oem'   => (string) get_post_meta($p->ID, '_ap_oem_code', true),
-            'url'   => get_permalink($p->ID),
-            'image' => $gallery[0] ?? ($img ?: null),
-            'images' => $gallery,
-            /* نسخه‌ی کوچیک‌ترِ همون عکس برای کارت‌ها (۷۶۸px به‌جای ۱۰۲۴px)؛ روی گوشی سریع‌تر لود می‌شه */
-            'thumb' => function_exists('ap_card_thumb_url') ? (ap_card_thumb_url($p->ID) ?: ($gallery[0] ?? ($img ?: null))) : null,
-            'shortDesc' => (string) get_post_meta($p->ID, '_ap_short_desc', true),
-            'colors' => array_values(array_filter(array_map('trim', explode(',', (string) get_post_meta($p->ID, '_ap_colors', true))))),
-            'storages' => array_values(array_filter(array_map('trim', explode(',', (string) get_post_meta($p->ID, '_ap_storages', true))))),
-            /* قیمتِ جداگانه‌ی هر متغیر: {"گروه||گزینه": قیمت} */
-            'variantPrices' => (function () use ($p) {
-                $raw = get_post_meta($p->ID, '_ap_variant_prices', true);
-                if (!$raw) return (object) [];
-                $decoded = json_decode($raw, true);
-                return is_array($decoded) && $decoded ? $decoded : (object) [];
-            })(),
-            'variantGroups' => (function () use ($p) {
-                $raw = get_post_meta($p->ID, '_ap_variant_groups', true);
-                if (!$raw) return [];
-                $decoded = json_decode($raw, true);
-                return is_array($decoded) ? $decoded : [];
-            })(),
-            /* توضیحاتِ کامل (با اجرای فیلترهای سنگینِ the_content) فقط توی
-               صفحه‌ی خودِ محصول لازمه؛ توی لیست فقط یه خلاصه‌ی ساده کافیه،
-               همین یک مورد صدها بار اجرای the_content رو حذف کرد. */
-            'description' => wp_trim_words(wp_strip_all_tags($p->post_content), 40),
-        ];
+        unset($posts);
+        /* کشِ داخلیِ وردپرس (پست/متا/ترمِ همین دسته) خالی می‌شه تا حافظه با تعدادِ محصولات بالا نره */
+        if (function_exists('wp_cache_flush_runtime')) wp_cache_flush_runtime();
     }
-
-    set_transient($cacheKey, $out, 10 * MINUTE_IN_SECONDS);
-    return $out;
+    if (!$rows) return null;
+    return '{"success":true,"products":[' . implode(',', $rows) . '],"source":"wp"}';
 }
 
 /* با هر تغییر در یه محصول، کشِ لیست محصولات فوراً باطل می‌شه تا کاربر
@@ -851,9 +894,8 @@ $input  = json_decode(file_get_contents('php://input'), true) ?: [];
 switch ($action) {
 
     case 'products': {
-        $wpProducts = ap_wp_products();
-        if (is_array($wpProducts) && count($wpProducts) > 0) {
-            $json = json_encode(['success' => true, 'products' => $wpProducts, 'source' => 'wp'], JSON_UNESCAPED_UNICODE);
+        $json = ap_wp_products_json();
+        if ($json) {
             ap_pub_cache_store('products', $json);
             echo $json;
         } else {
