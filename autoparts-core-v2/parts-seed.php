@@ -266,8 +266,12 @@ function ap_parts_seed_model_term($bslug, $mslug) {
     if (!$b) return 0;
     $kids = get_terms(['taxonomy' => 'ap_vehicle', 'parent' => $b->term_id, 'hide_empty' => false]);
     if (is_wp_error($kids)) return 0;
+    /* اول با «اسلاگِ کوتاه» (همونی که در vehicles-seed نوشته شده)؛ وردپرس اسلاگِ تکراری بین برندها رو گاهی
+       به شکلِ s5-jac می‌ساخت و قبلاً پیدا نمی‌شد: محصولِ اون مدل بی‌خودرو ساخته و بعد به‌عنوانِ یتیم پاک می‌شد
+       (جک S5، KMC J7، فونیکس تیگو ۷/۸ پرو، BYD S7 هیچ محصولی نداشتن). */
+    foreach ($kids as $k) if ((string) get_term_meta($k->term_id, 'ap_short', true) === (string) $mslug) return (int) $k->term_id;
     foreach ($kids as $k) {
-        if ($k->slug === $mslug || $k->slug === $bslug . '-' . $mslug) return (int) $k->term_id;
+        if ($k->slug === $mslug || $k->slug === $bslug . '-' . $mslug || $k->slug === $mslug . '-' . $bslug) return (int) $k->term_id;
         if (strpos($k->slug, $bslug . '-' . $mslug . '-') === 0 || strpos($k->slug, $mslug . '-') === 0 && preg_match('/-\d+$/', $k->slug)) return (int) $k->term_id;   /* اسلاگِ پیشوند/پسوندخورده (کدهای مشترک بین برندها) */
     }
     return 0;
@@ -421,6 +425,52 @@ add_action('init', function () {
     delete_transient('ap_products_cache_v3');
     if (function_exists('ap_pub_cache_clear')) ap_pub_cache_clear();
 }, 7);
+/* یک‌بار: مدل‌هایی که به‌خاطرِ خطای پیدا نکردنِ مدل (بالا) هیچ محصولی ندارن دوباره ساخته می‌شن.
+   فقط مدل‌هایی که کارهاشون قبلاً رد شده (شماره‌ی کار < پیشرفت) و الان در کلِ زیرمجموعه‌شون صفر محصولِ منتشرشده
+   دارن؛ پس محصولی که مالک عمداً پاک کرده برنمی‌گرده مگه کلِ اون مدل خالی شده باشه. هر بار ۴۰ تا. */
+function ap_parts_refill_step() {
+    $st = get_option('ap_parts_refill_v1');
+    if ($st === 'done' || get_option('ap_vehicle_seed') !== AP_VEHICLE_SEED_VERSION) return;
+    if (get_transient('ap_parts_refill_lock')) return;
+    set_transient('ap_parts_refill_lock', 1, 120);
+    @set_time_limit(300);
+    if (!is_array($st)) {
+        $jobs = ap_parts_seed_jobs();
+        $state = get_option('ap_parts_seed', []);
+        $done = (int) ($state['done'] ?? 0);
+        $empty = [];
+        foreach ($jobs as $i => $job) {
+            if ($i >= $done) break;
+            $k = $job[1] . '/' . $job[3];
+            if (isset($empty[$k])) { if ($empty[$k] !== false) $empty[$k][] = $i; continue; }
+            $mid = ap_parts_seed_model_term($job[1], $job[3]);
+            if (!$mid) { $empty[$k] = false; continue; }
+            $n = (new WP_Query(['post_type' => 'ap_product', 'post_status' => 'publish', 'posts_per_page' => 1, 'fields' => 'ids',
+                'tax_query' => [['taxonomy' => 'ap_vehicle', 'terms' => $mid, 'include_children' => true]]]))->found_posts;
+            $empty[$k] = $n ? false : [$i];
+        }
+        $todo = [];
+        foreach ($empty as $l) if ($l) $todo = array_merge($todo, $l);
+        $st = ['todo' => $todo, 'pos' => 0, 'models' => array_keys(array_filter($empty))];
+    }
+    $jobs = ap_parts_seed_jobs();
+    wp_defer_term_counting(true);
+    $end = min(count($st['todo']), $st['pos'] + 40);
+    for ($i = $st['pos']; $i < $end; $i++) if (isset($jobs[$st['todo'][$i]])) ap_parts_seed_create($jobs[$st['todo'][$i]]);
+    wp_defer_term_counting(false);
+    $st['pos'] = $end;
+    update_option('ap_parts_refill_v1', $end >= count($st['todo']) ? 'done' : $st, false);
+    update_option('ap_parts_refill_models', $st['models'], false);
+    delete_transient('ap_parts_refill_lock');
+    if ($end > 0 && function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['products', 'vehicles']);
+    delete_transient('ap_car_part_sitemap_v1');
+}
+add_action('admin_init', function () { if (current_user_can('manage_options') && !wp_doing_ajax()) ap_parts_refill_step(); }, 25);
+add_action('ap_parts_seed_tick', 'ap_parts_refill_step', 20);
+add_action('init', function () {
+    if (get_option('ap_parts_refill_v1') !== 'done') update_option('ap_parts_seed_pending', 1, false);
+}, 6);
+
 /* یک‌بار: خودروهای داخلی اضافه شدن؛ ساختِ خودکار دوباره فعال بشه */
 add_action('init', function () {
     if (get_option('ap_domestic_seed_v1')) return;

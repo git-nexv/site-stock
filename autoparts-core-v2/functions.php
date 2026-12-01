@@ -4118,6 +4118,43 @@ add_action('admin_init', function () {
 add_filter('rank_math/sitemap/exclude_empty_terms', function ($exclude, $taxonomies = []) {
     return in_array('ap_vehicle', (array) $taxonomies, true) ? false : $exclude;
 }, 20, 2);
+
+/* =========================================================================
+ * سایت‌مپِ دسته/خودرو (آذر ۱۴۰۵): Rank Math ترمی رو که محصول «مستقیم» بهش وصل نیست خالی حساب می‌کرد و از سایت‌مپ
+ * برمی‌داشت (مثلاً برندها یا دسته‌های اصلی که محصولاتشون زیرِ مدل/زیردسته‌ان). حالا فقط در درخواستِ سایت‌مپ،
+ * لیستِ ترم‌ها دقیقاً می‌شه «هر ترمی که خودش یا یکی از زیرمجموعه‌هاش محصولِ منتشرشده داره» (شمارش و صفحه‌بندیِ
+ * سایت‌مپ هم با همین درسته).
+ * ========================================================================= */
+function ap_sm_terms_with_products($tax) {
+    static $cache = [];
+    if (isset($cache[$tax])) return $cache[$tax];
+    global $wpdb;
+    $par = []; $has = [];
+    foreach ((array) $wpdb->get_results($wpdb->prepare("SELECT term_id, parent, count FROM {$wpdb->term_taxonomy} WHERE taxonomy = %s", $tax)) as $r) {
+        $par[(int) $r->term_id] = (int) $r->parent;
+        if ((int) $r->count > 0) $has[] = (int) $r->term_id;
+    }
+    $out = [];
+    foreach ($has as $id) { $n = 0; while ($id && !isset($out[$id]) && $n++ < 15) { $out[$id] = true; $id = $par[$id] ?? 0; } }
+    return $cache[$tax] = array_keys($out);
+}
+add_filter('get_terms_args', function ($args, $taxonomies) {
+    if (!function_exists('get_query_var') || (string) get_query_var('sitemap') === '') return $args;
+    $taxonomies = array_values((array) $taxonomies);
+    if (count($taxonomies) !== 1 || !in_array($taxonomies[0], ['ap_vehicle', 'ap_cat'], true) || !empty($args['include'])) return $args;
+    $ids = ap_sm_terms_with_products($taxonomies[0]);
+    if (!empty($args['exclude'])) $ids = array_values(array_diff($ids, wp_parse_id_list($args['exclude'])));
+    $args['hide_empty'] = false;
+    $args['include'] = $ids ?: [0];
+    return $args;
+}, 20, 2);
+/* یک‌بار: کشِ سایت‌مپِ Rank Math پاک بشه تا تغییر همون لحظه دیده بشه */
+add_action('init', function () {
+    if (get_option('ap_sitemap_terms_v1')) return;
+    update_option('ap_sitemap_terms_v1', time(), false);
+    if (function_exists('ap_flush_rank_math_sitemap')) ap_flush_rank_math_sitemap();
+}, 99);
+
 /* تیپ/سال (سطحِ سوم به بعد) فقط اگه واقعاً محصول داشته باشن */
 add_filter('rank_math/sitemap/entry', function ($url, $type, $object) {
     if ($type === 'term' && $object instanceof WP_Term && $object->taxonomy === 'ap_vehicle') {
