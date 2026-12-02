@@ -687,6 +687,19 @@ $inject .= "window.AP_BILLBOARDS = " . json_encode([
     'helpLink'  => $bb_wa_digits !== '' ? 'https://wa.me/' . (substr($bb_wa_digits, 0, 1) === '0' ? '98' . substr($bb_wa_digits, 1) : $bb_wa_digits) : '',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ";\n";if ($single_product) {
     $inject .= "window.AP_SINGLE_PRODUCT = " . json_encode($single_product, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) . ";\n";
+    /* لینکِ «لیست قیمت قطعات <مدل>» کنارِ دکمه‌ی بازگشت (مثلِ سایتِ اپل)؛ مدل = ترمِ خودروی سطحِ دوم */
+    $ap_hub = null;
+    $ap_pid = (int) ($single_product['id'] ?? 0);
+    if ($ap_pid && function_exists('ap_lp_short') && function_exists('ap_lp_fa')) {
+        foreach ((array) wp_get_post_terms($ap_pid, 'ap_vehicle') as $vt) {
+            if (is_wp_error($vt) || !$vt->parent) continue;
+            $br = get_term((int) $vt->parent, 'ap_vehicle');
+            if (!$br || is_wp_error($br) || $br->parent) continue;
+            $ap_hub = ['url' => home_url('/parts-price/' . ap_lp_short($br) . '/' . ap_lp_short($vt) . '/'), 'label' => 'لیست قیمت قطعات ' . ap_lp_fa($vt->name)];
+            break;
+        }
+    }
+    if ($ap_hub) $inject .= "window.AP_HUB_LINK = " . json_encode($ap_hub, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ";\n";
 }
 if ($cat_seo_slug) {
     $inject .= "window.AP_CAT_SLUG = " . json_encode($cat_seo_slug) . ";\n";
