@@ -4027,6 +4027,8 @@ require_once __DIR__ . '/seo-landing.php';
 require_once __DIR__ . '/seo-knowledge.php';
 require_once __DIR__ . '/articles-engine.php';
 require_once __DIR__ . '/seo-product.php';
+/* قیمتِ بازار برای محصولاتِ بدونِ قیمت (seed/prices-*.json، یک‌بار) */
+require_once __DIR__ . '/price-seed.php';
 
 /* محصولات پایه برای همه‌ی مدل‌ها (parts-seed.php) */
 require_once __DIR__ . '/parts-seed.php';
