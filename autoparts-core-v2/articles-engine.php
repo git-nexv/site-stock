@@ -6,9 +6,9 @@ if (!defined('ABSPATH')) { exit; }
  * ۱) ایمپورتِ یک‌باره‌ی مقاله‌های دست‌نویس از seed/articles-*.json (فیلدِ rel = محصولاتِ مرتبط).
  * ۲) «محصولاتِ مرتبط» زیرِ هر مقاله: از متای _ap_rel ({"veh":"mvm","cats":["brake-pads"]})، وگرنه
  *    از روی کلمه‌های عنوان (برند + نوعِ قطعه) حدس زده می‌شه.
- * ۳) تولیدِ خودکارِ روزانه (ساعتِ ۱۶ به وقتِ تهران): برای هر «مدل + قطعه» که محصول داره، مقاله‌های
- *    کوتاهِ «راهنمای خرید و قیمت» و «علائم خرابی و زمان تعویض» با داده‌ی واقعیِ همون محصول
- *    (قیمت، سال‌های سازگار، لینک‌ها). هر روز AP_ART_DAILY تا؛ تکراری ساخته نمی‌شه (_ap_gen_key).
+ * ۳) تولیدِ خودکار: برای هر «مدل + قطعه» که محصول داره چهار مقاله («راهنمای خرید و قیمت»، «علائم خرابی»،
+ *    «آموزش تعویض»، «عمر مفید و نگهداری») با داده‌ی واقعیِ همون محصول؛ اول تا AP_ART_TARGET مقاله پشتِ سرِ هم،
+ *    بعد روزی AP_ART_DAILY تا (ساعتِ ۱۶ تهران)؛ تکراری ساخته نمی‌شه (_ap_gen_key). جزئیات: بخشِ ۳ همین فایل.
  */
 
 define('AP_ART_DAILY', 30);
@@ -180,10 +180,22 @@ function ap_art_css() {
         . 'html[data-theme="dark"] .art-rel-card,html[data-theme="dark"] .art-more a{background:#15141c;color:#ececf4}html[data-theme="dark"] .art-rel-card img,html[data-theme="dark"] .art-rel-card .ph{background:#1f1d28}';
 }
 
-/* ---------- ۳) تولیدِ خودکارِ روزانه ---------- */
-/* فهرستِ «مدل + قطعه»هایی که محصولِ seed دارن: [modelTermId, partSlug, productId] به ترتیبِ برندهای پرمحصول */
+/* ---------- ۳) تولیدِ خودکار (نسخه‌ی ۲، آذر ۱۴۰۵) ----------
+ * برای هر «مدل + قطعه» که محصول داره چهار نوع مقاله ساخته می‌شه: راهنمای خرید و قیمت (guide)، علائمِ خرابی
+ * (symptoms)، آموزشِ تعویض (replace) و عمرِ مفید و نگهداری (care). متن از دانشِ همون قطعه (seo-knowledge.php)
+ * و داده‌ی واقعیِ همون خودرو (سال، تیپ‌ها، قیمت، گزینه‌ها) ساخته می‌شه و پرسش‌های پرتکرار + اسکیمای FAQ داره.
+ * ترتیب: مدل‌ها و قطعه‌های پرجستجو اول (ap_model_rank / ap_part_rank) و به‌صورتِ «قطری» تا مقاله‌ها بینِ مدل‌های
+ * مختلف پخش بشن. نشانگر نداریم: هر بار کلیدهای ساخته‌شده (_ap_gen_key) خونده می‌شه و اولین‌های ساخته‌نشده ساخته می‌شن.
+ * تا رسیدن به AP_ART_TARGET مقاله، دسته‌های ۴۰تایی پشتِ سرِ هم (بعد از جواب‌دادنِ بازدیدها) ساخته می‌شن؛ بعدش روزی AP_ART_DAILY تا.
+ * مقاله‌های کوتاهِ نسخه‌ی ۱ هم با همون نشانی، با متنِ جدید به‌روز می‌شن (_ap_gen_v).
+ */
+define('AP_ART_TARGET', 1050);
+define('AP_ART_VER', 2);
+function ap_art_topics() { return ['guide', 'symptoms', 'replace', 'care']; }
+
+/* فهرستِ «مدل + قطعه»هایی که محصولِ seed دارن: [modelTermId, partSlug, productId, رتبه‌ی مدل] */
 function ap_art_combos() {
-    $c = get_transient('ap_art_combos_v1');
+    $c = get_transient('ap_art_combos_v2');
     if (is_array($c)) return $c;
     global $wpdb;
     $rows = $wpdb->get_results("SELECT p.ID, m.meta_value AS k, tt.term_id AS veh
@@ -193,115 +205,254 @@ function ap_art_combos() {
         JOIN {$wpdb->term_taxonomy} tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'ap_vehicle'
         WHERE p.post_type = 'ap_product' AND p.post_status = 'publish' ORDER BY p.ID ASC");
     $parts = array_column(function_exists('ap_parts_all_list') ? ap_parts_all_list() : ap_parts_seed_list(), 0);
+    usort($parts, function ($a, $b) { return strlen($b) <=> strlen($a); });
     $brandRank = [];
     if (function_exists('ap_lp_brands')) foreach (ap_lp_brands() as $i => $b) $brandRank[$b['id']] = $i;
+    $pop = function_exists('ap_model_rank') ? ap_model_rank() : [];
+    $modelKey = [];   /* termId => کلیدِ مرتب‌سازیِ مدل */
     $out = [];
     foreach ((array) $rows as $r) {
         $ps = '';
         foreach ($parts as $p) if (substr($r->k, -strlen('-' . $p)) === '-' . $p) { $ps = $p; break; }
         if ($ps === '') continue;
-        $anc = get_ancestors((int) $r->veh, 'ap_vehicle');
-        $brand = $anc ? (int) end($anc) : (int) $r->veh;
-        $out[(int) $r->veh . ':' . $ps] = [(int) $r->veh, $ps, (int) $r->ID, $brandRank[$brand] ?? 999];
+        $veh = (int) $r->veh;
+        if (!isset($modelKey[$veh])) {
+            $anc = get_ancestors($veh, 'ap_vehicle');
+            $brand = $anc ? (int) end($anc) : $veh;
+            $vt = get_term($veh, 'ap_vehicle'); $bt = get_term($brand, 'ap_vehicle');
+            $short = ($bt && !is_wp_error($bt) && $vt && !is_wp_error($vt)) ? ap_lp_short($bt) . '/' . ap_lp_short($vt) : '';
+            $modelKey[$veh] = isset($pop[$short]) ? [0, $pop[$short], $veh] : [1, $brandRank[$brand] ?? 999, $veh];
+        }
+        $out[$veh . ':' . $ps] = [$veh, $ps, (int) $r->ID, 0];
     }
+    /* رتبه‌ی پیوسته‌ی مدل‌ها (۰ = پرجستجوترین) */
+    uasort($modelKey, function ($a, $b) { return $a <=> $b; });
+    $seq = array_flip(array_keys($modelKey));
+    foreach ($out as $k => $row) $out[$k][3] = $seq[$row[0]];
     $out = array_values($out);
-    usort($out, function ($a, $b) { return [$a[3], $a[0], $a[1]] <=> [$b[3], $b[0], $b[1]]; });
-    set_transient('ap_art_combos_v1', $out, DAY_IN_SECONDS);
+    set_transient('ap_art_combos_v2', $out, DAY_IN_SECONDS);
     return $out;
 }
+/* صفِ ساخت: [veh, ps, pid, topic] به ترتیبِ اولویت */
+function ap_art_queue() {
+    $pr = function_exists('ap_part_rank') ? ap_part_rank() : [];
+    $q = [];
+    foreach (ap_art_combos() as $c) {
+        $p = $pr[$c[1]] ?? 40;
+        foreach (ap_art_topics() as $ti => $topic) $q[] = [$c[3] + $p + $ti * 4, $c[3], $p, $ti, $c[0], $c[1], $c[2], $topic];
+    }
+    usort($q, function ($a, $b) { return [$a[0], $a[1], $a[2], $a[3]] <=> [$b[0], $b[1], $b[2], $b[3]]; });
+    return $q;
+}
 
-/* یک مقاله برای [مدل، قطعه، نوعِ مقاله]؛ false اگه قبلاً ساخته شده یا داده کافی نیست */
-function ap_art_generate_one($veh, $ps, $pid, $topic) {
-    $genKey = $veh . ':' . $ps . ':' . $topic;
-    global $wpdb;
-    if ($wpdb->get_var($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_ap_gen_key' AND meta_value = %s LIMIT 1", $genKey))) return false;
-    $vt = get_term($veh, 'ap_vehicle');
-    if (!$vt || is_wp_error($vt)) return false;
-    $anc = get_ancestors($veh, 'ap_vehicle');
-    $bt = $anc ? get_term((int) end($anc), 'ap_vehicle') : $vt;
-    $list = []; foreach ((function_exists('ap_parts_all_list') ? ap_parts_all_list() : ap_parts_seed_list()) as $p) $list[$p[0]] = $p;
-    if (!isset($list[$ps])) return false;
-    [, $pname, $cslug, $cname, , $short, $para] = $list[$ps];
-    $enParts = ap_parts_seed_en();
-    $pen = $enParts[$ps] ?? '';
-    [$ben, $bfa] = ap_lp_split($bt->name);
-    $bfa = $bfa ?: $ben;
-    [$men] = ap_lp_split($vt->name);
-    $men = $men ?: ap_lp_fa($vt->name);
-    $benNice = ucwords(strtolower($ben));
-    $benNice = strtr($benNice, ['Mvm' => 'MVM', 'Jac' => 'JAC', 'Bmw' => 'BMW', 'Byd' => 'BYD', 'Kmc' => 'KMC', 'Mg' => 'MG']);
-    $modelEn = (stripos($men, $benNice) === 0 ? '' : $benNice . ' ') . $men;
-    $full = $pname . ' ' . $bfa . ' ' . $men;
+/* متن و مشخصاتِ یک مقاله؛ null اگه داده کافی نیست */
+function ap_art_build($veh, $ps, $pid, $topic) {
+    if (!function_exists('ap_sp_info') || !get_post($pid)) return null;
+    $i = ap_sp_info($pid);
+    if (!$i['part'] || !$i['model'] || $i['part'][0] !== $ps) return null;
+    [, $pname, $cslug, $cname, , $short, $para] = $i['part'];
     $K = ap_art_part_knowledge()[$ps] ?? [[], '', ''];
-    $spec = (string) get_post_meta($pid, '_ap_spec', true);
-    $years = preg_match('/\(([^)]*)\)\s*$/u', $spec, $m) ? $m[1] : '';
-    $price = function_exists('ap_lp_price') ? ap_lp_price($pid) : 0;
-    $plink = get_permalink($pid);
-    $mlink = get_term_link($vt); $mlink = is_wp_error($mlink) ? home_url('/') : $mlink;
+    $X = function_exists('ap_kx') ? (ap_kx()[$ps] ?? [[], [], '', []]) : [[], [], '', []];
+    $risk = function_exists('ap_part_risk') ? (ap_part_risk()[$ps] ?? '') : '';
+    $pen = ap_parts_seed_en()[$ps] ?? '';
+    $car = $i['car']; $carT = $i['carTitle']; $carEn = $i['carEn'];
+    $full = $pname . ' ' . $car;          /* «لنت ترمز جلو چری تیگو ۷» */
+    $fullT = $pname . ' ' . $carT;        /* «لنت ترمز جلو چری تیگو ۷ (Tiggo 7)» */
+    $years = $i['years']; $price = $i['price'];
+    $e = 'esc_html';
+    $genKey = $veh . ':' . $ps . ':' . $topic;
+    $v = abs(crc32($genKey)) % 3;
+    $base = get_post_field('post_name', $pid);
+    $mlink = get_term_link($i['model']); $mlink = is_wp_error($mlink) ? home_url('/') : $mlink;
     $combo = trailingslashit($mlink) . 'part/' . $cslug . '/';
-    $priceUrl = home_url('/parts-price/' . ap_lp_short($bt) . '/' . ap_lp_short($vt) . '/');
-    $v = abs(crc32($genKey)) % 3;   /* کمی تنوع در جمله‌بندی */
-    $priceTxt = $price > 0 ? 'قیمتِ روزِ ' . $pname . ' ' . $men . ' از حدود <b>' . ap_fa_digits(number_format($price, 0, '.', '٬')) . ' تومان</b> شروع می‌شه' : 'قیمتِ این قطعه به‌خاطرِ نوسانِ بازار تلفنی اعلام می‌شه';
-    $li = function ($a) { return $a ? '<ul><li>' . implode('</li><li>', array_map('esc_html', $a)) . '</li></ul>' : ''; };
-    $links = '<p>📌 <a href="' . esc_url($plink) . '">خرید ' . esc_html($full) . '</a> — <a href="' . esc_url($combo) . '">همه‌ی ' . esc_html($cname . ' ' . $men) . '</a> — <a href="' . esc_url($priceUrl) . '">لیست قیمت قطعات ' . esc_html($bfa . ' ' . $men) . '</a></p>';
+    $priceUrl = home_url('/parts-price/' . $i['brandShort'] . '/' . $i['modelShort'] . '/');
+    $priceTxt = $price > 0 ? 'قیمتِ روزِ ' . $e($full) . ' در کار تهران از حدودِ <b>' . $e(ap_sp_money($price)) . '</b> شروع می‌شه' : 'قیمتِ ' . $e($full) . ' به‌خاطرِ نوسانِ بازار روزانه عوض می‌شه و تلفنی یا در واتساپ اعلام می‌شه';
+    $ul = function ($a) use ($e) { return $a ? '<ul><li>' . implode('</li><li>', array_map($e, $a)) . '</li></ul>' : ''; };
+    $ol = function ($a) use ($e) { return $a ? '<ol><li>' . implode('</li><li>', array_map($e, $a)) . '</li></ol>' : ''; };
+    $q = ap_sp_group($i, 'کیفیت'); $brands = ap_sp_group($i, 'برند'); $side = ap_sp_group($i, 'سمت'); $type = ap_sp_group($i, 'نوع');
+    /* معرفیِ خودرو با داده‌ی واقعیِ درختِ خودروها (برای هر مدل فرق می‌کنه) */
+    $carLine = $e($car) . ($carEn !== '' ? ' (' . $e($carEn) . ')' : '') . ($years !== '' ? ' در سال‌های ' . $e($years) . ' عرضه شده' : '')
+        . ($i['trims'] ? ($years !== '' ? ' و' : '') . ' تیپ‌های ' . $e(implode('، ', array_slice($i['trims'], 0, 6))) . ' رو داره' : '') . '.';
+    $fitTxt = $i['consumable']
+        ? 'مشخصه‌ی دقیق (سایز، آمپر، گرانروی یا استاندارد) رو از روی کالای فعلی یا دفترچه‌ی ' . $e($car) . ' بخونید؛ بسته به سال و تیپ ممکنه فرق کنه.'
+        : 'برای اطمینان از سازگاری، کدِ فنیِ (OEM) قطعه‌ی فعلی یا شماره‌ی شاسی رو قبل از خرید برامون بفرستید.';
+    /* چند قطعه‌ی دیگه‌ی همین خودرو (لینکِ داخلی) */
+    static $sibCache = [];
+    if (!isset($sibCache[$veh])) {
+        $sibCache = [];   /* فقط آخرین مدل نگه داشته می‌شه */
+        $sibCache[$veh] = get_posts(['post_type' => 'ap_product', 'post_status' => 'publish', 'numberposts' => 40, 'orderby' => 'ID', 'order' => 'ASC',
+            'no_found_rows' => true, 'update_post_meta_cache' => false, 'update_post_term_cache' => false,
+            'tax_query' => [['taxonomy' => 'ap_vehicle', 'terms' => (int) $veh, 'include_children' => true]]]);
+    }
+    $sib = array_values(array_filter($sibCache[$veh], function ($s) use ($pid) { return (int) $s->ID !== (int) $pid; }));
+    $sibHtml = '';
+    if ($sib) {
+        $off = abs(crc32($genKey . 's')) % count($sib);
+        $pick = array_slice(array_merge(array_slice($sib, $off), array_slice($sib, 0, $off)), 0, 5);
+        $sibHtml = '<h2>قطعه‌های دیگرِ ' . $e($car) . '</h2><ul>';
+        foreach ($pick as $s) $sibHtml .= '<li><a href="' . esc_url(get_permalink($s)) . '">' . $e(trim(explode('|', $s->post_title)[0])) . '</a></li>';
+        $sibHtml .= '</ul>';
+    }
+    $links = '<p>📌 <a href="' . esc_url($i['url']) . '">خرید ' . $e($full) . '</a> — <a href="' . esc_url($combo) . '">همه‌ی ' . $e($cname . ' ' . $car) . '</a> — <a href="' . esc_url($priceUrl) . '">لیست قیمت قطعات ' . $e($car) . '</a></p>';
+    $qualTitle = $q ? 'اورجینال یا درجه یک؟' : ($brands ? 'کدام برند را انتخاب کنیم؟' : 'کیفیتِ قطعه');
+    $qualTxt = $q ? $e($pname) . ' برای ' . $e($car) . ' در ' . $e(ap_sp_digits(count($q))) . ' کیفیت (' . $e(implode('، ', $q)) . ') عرضه می‌شه. اورجینال دقیقاً مطابقِ قطعه‌ی کارخانه‌ست و بیشترین دوام رو داره؛ درجه یک (آفترمارکت) انتخابِ اقتصادی‌تریه و برای استفاده‌ی روزمره جواب می‌ده.'
+        : ($brands ? 'برندهای موجود برای ' . $e($car) . ': ' . $e(implode('، ', array_slice($brands, 0, 8))) . '. برندهای شناخته‌شده قیمتِ بالاتری دارن ولی عمر و کیفیتِ یکنواخت‌تری می‌دن؛ برندهای ایرانی انتخابِ اقتصادی‌ترن.'
+        : 'قطعه رو از فروشنده‌ای بخرید که اصالتش رو ضمانت می‌کنه.');
+    $faq = [];
 
     if ($topic === 'guide') {
-        $title = 'راهنمای خرید و قیمت ' . $full . ' | ' . $modelEn . ' ' . $pen . ' Buying Guide';
-        $slugBase = get_post_field('post_name', $pid) . '-buying-guide';
+        $title = 'راهنمای خرید و قیمت ' . $fullT . ' | ' . trim($carEn . ' ' . $pen) . ' Buying Guide';
+        $slug = $base . '-buying-guide';
         $intro = [
-            "اگه دنبالِ خریدِ <b>{$pname}</b> برای <b>{$bfa} {$men}</b> هستید، این راهنمای کوتاه کمک می‌کنه قطعه‌ی درست رو با قیمتِ مناسب انتخاب کنید.",
-            "خریدِ <b>{$full}</b> وقتی ساده می‌شه که بدونید چه نوعی مناسبِ ماشینتونه و به چه نکاتی دقت کنید.",
-            "در این مطلب نکاتِ مهمِ خریدِ <b>{$pname}</b> مخصوصِ <b>{$bfa} {$men}</b> رو خلاصه کردیم.",
+            "اگه دنبالِ خریدِ <b>{$e($pname)}</b> برای <b>{$e($car)}</b> هستید، این راهنما کمک می‌کنه قطعه‌ی درست رو با قیمتِ مناسب انتخاب کنید.",
+            "خریدِ <b>{$e($full)}</b> وقتی ساده می‌شه که بدونید چه نوعی به ماشینتون می‌خوره و به چه نکاتی باید دقت کنید.",
+            "در این مطلب همه‌ی نکاتِ مهمِ خریدِ <b>{$e($pname)}</b> مخصوصِ <b>{$e($car)}</b> رو کنارِ هم گذاشتیم.",
         ][$v];
-        $body = '<p>' . $intro . '</p><p>' . esc_html($para) . '</p>'
-            . '<h2>سازگاری با ' . esc_html($bfa . ' ' . $men) . '</h2><p>این قطعه مخصوصِ ' . esc_html($bfa . ' ' . $men) . ($years ? ' مدل‌های ' . esc_html($years) : '') . ' هست. برای اطمینان، کدِ فنیِ (OEM) قطعه‌ی فعلی یا شماره‌ی شاسی رو قبل از خرید برامون بفرستید.</p>'
-            . '<h2>اورجینال یا درجه یک؟</h2><p>' . esc_html($pname) . ' در دو کیفیتِ <b>اورجینال</b> و <b>درجه یک (آفترمارکت)</b> عرضه می‌شه؛ اورجینال بیشترین دوام رو داره و درجه یک انتخابِ اقتصادی‌تریه. ' . esc_html($K[2]) . '</p>'
-            . '<h2>قیمت ' . esc_html($full) . '</h2><p>' . $priceTxt . '؛ قیمتِ نهایی به کیفیت (و در قطعه‌های دوطرفه، سمتِ چپ یا راست) بستگی داره.</p>' . $links;
-        $excerpt = 'راهنمای خرید ' . $full . ': سازگاری، تفاوت اورجینال و درجه یک، نکات نصب و قیمت روز.';
-        $kw = 'قیمت ' . $pname . ' ' . $men;
+        $tips = [];
+        if ($side) $tips[] = 'سمتِ قطعه رو درست انتخاب کنید: ' . implode('، ', $side) . ' (سمتِ راست و چپ از دیدِ راننده‌ی نشسته پشتِ فرمان حساب می‌شه).';
+        if ($type) $tips[] = 'نوعِ قطعه رو مشخص کنید: ' . implode('، ', $type) . '.';
+        if ($K[2] !== '') $tips[] = $K[2];
+        if (!empty($X[0])) $tips[] = 'اگه قطعه‌ی قبلی زودتر از موعد خراب شده، اول علتش رو برطرف کنید (مثلاً: ' . $X[0][0] . ').';
+        $tips[] = 'فاکتور و ضمانتِ اصالت رو از فروشنده بگیرید.';
+        $body = '<p>' . $intro . '</p><p>' . $e($para) . '</p>'
+            . '<h2>سازگاری با ' . $e($car) . '</h2><p>' . $carLine . ' ' . $fitTxt . '</p>'
+            . '<h2>' . $e($qualTitle) . '</h2><p>' . $qualTxt . '</p>'
+            . '<h2>قبل از خرید به چه نکاتی دقت کنیم؟</h2>' . $ul($tips)
+            . '<h2>قیمت ' . $e($full) . '</h2><p>' . $priceTxt . '؛ قیمتِ نهایی به گزینه‌ی انتخابی (کیفیت، برند یا سمت) بستگی داره.</p>'
+            . ($K[1] !== '' ? '<h2>کی وقتِ تعویضه؟</h2><p>' . $e($K[1]) . '.' . ($K[0] ? ' نشانه‌هایی مثلِ «' . $e($K[0][0]) . '» یعنی وقتِ بازدیده.' : '') . '</p>' : '');
+        $excerpt = 'راهنمای خرید ' . $full . ': سازگاری با سال و تیپ‌ها، ' . ($q ? 'تفاوت اورجینال و درجه یک' : 'انتخاب برند') . '، نکات قبل از خرید و قیمت روز.';
+        $kw = 'قیمت ' . $full;
+        $faq[] = ['قیمت ' . $full . ' چقدر است؟', wp_strip_all_tags($priceTxt) . '.'];
+        $faq[] = [$q ? $full . ' اورجینال بهتر است یا درجه یک؟' : 'کدام برندِ ' . $pname . ' برای ' . $car . ' مناسب است؟', wp_strip_all_tags($qualTxt)];
+        $faq[] = ['از کجا مطمئن شوم این قطعه به ' . $car . ' می‌خورد؟', wp_strip_all_tags($carLine . ' ' . $fitTxt)];
+    } elseif ($topic === 'symptoms') {
+        $title = 'علائم خرابی ' . $fullT . ' و زمان تعویض | ' . trim($carEn . ' ' . $pen) . ' Symptoms';
+        $slug = $base . '-symptoms';
+        $intro = [
+            "<b>{$e($pname)}</b> در <b>{$e($car)}</b> هم مثلِ هر قطعه‌ی دیگه عمرِ مشخصی داره. با شناختنِ نشانه‌های خرابی، قبل از اینکه مشکل بزرگ‌تر و پرهزینه‌تر بشه اقدام کنید.",
+            "چطور بفهمیم <b>{$e($full)}</b> خراب شده؟ در این مطلب علائمِ رایج، علت‌ها و زمانِ مناسبِ تعویض رو می‌خونید.",
+            "اگه به خرابیِ <b>{$e($pname)}</b> ماشینِ <b>{$e($car)}</b> شک دارید، این نشانه‌ها رو یکی‌یکی بررسی کنید.",
+        ][$v];
+        $body = '<p>' . $intro . '</p><p>' . $carLine . '</p>'
+            . '<h2>علائم خرابی ' . $e($full) . '</h2>' . $ul($K[0])
+            . ($X[0] ? '<h2>چرا ' . $e($pname) . ' زودتر از موعد خراب می‌شود؟</h2>' . $ul($X[0]) : '')
+            . '<h2>زمان تعویض</h2><p>' . $e($K[1]) . '. اگه یکی از نشانه‌های بالا رو دیدید، تعویض رو عقب نندازید.</p>'
+            . ($risk !== '' ? '<h2>اگه تعویض رو عقب بندازیم چه می‌شه؟</h2><p>' . $e($risk) . '</p>' : '')
+            . '<h2>نکته‌ی تعویض</h2><p>' . $e($K[2]) . ($X[2] !== '' ? ' زمانِ کار: ' . $e($X[2]) . '.' : '') . '</p>'
+            . '<h2>قیمت قطعه‌ی جایگزین</h2><p>' . $priceTxt . '. ' . $e($short) . '</p>';
+        $excerpt = 'علائم خرابی ' . $full . '، علت‌های خرابیِ زودرس، زمان مناسب تعویض و قیمت قطعه‌ی جایگزین.';
+        $kw = 'علائم خرابی ' . $full;
+        $faq[] = ['علائم خرابی ' . $full . ' چیست؟', implode('؛ ', $K[0]) . '.'];
+        $faq[] = [$full . ' هر چند وقت یک‌بار باید عوض شود؟', $K[1] . '.'];
+        if ($risk !== '') $faq[] = ['با ' . $pname . 'ِ خراب می‌شود رانندگی کرد؟', $risk];
+    } elseif ($topic === 'replace') {
+        if (empty($X[1])) return null;
+        $title = 'آموزش تعویض ' . $fullT . '؛ مراحل، زمان و هزینه | ' . trim($carEn . ' ' . $pen) . ' Replacement';
+        $slug = $base . '-replacement';
+        $intro = [
+            "تعویضِ <b>{$e($full)}</b> چطور انجام می‌شه و چقدر زمان می‌بره؟ در این مطلب مراحلِ کار رو قدم‌به‌قدم مرور می‌کنیم.",
+            "اگه می‌خواید بدونید تعمیرکار برای تعویضِ <b>{$e($pname)}</b> روی <b>{$e($car)}</b> چه کارهایی انجام می‌ده (یا خودتون دست به آچار هستید)، این راهنما برای شماست.",
+            "قبل از بردنِ <b>{$e($car)}</b> به تعمیرگاه برای تعویضِ <b>{$e($pname)}</b>، بهتره با مراحل و زمانِ کار آشنا باشید.",
+        ][$v];
+        $body = '<p>' . $intro . '</p><p>' . $carLine . '</p>'
+            . '<h2>قبل از شروع</h2><p>خودرو رو روی سطحِ صاف پارک و موتور رو خاموش کنید. زمانِ کار: ' . $e($X[2]) . '. اگه ابزار یا تجربه‌ی کافی ندارید، کار رو به تعمیرکارِ مطمئن بسپارید؛ ' . $e($fitTxt) . '</p>'
+            . '<h2>مراحل تعویض ' . $e($full) . '</h2>' . $ol($X[1])
+            . '<p>جزئیاتِ باز و بست (محلِ پیچ‌ها و خارها) در هر خودرو کمی فرق داره؛ مراحلِ بالا روندِ کلیِ کار رو نشون می‌ده.</p>'
+            . '<h2>بعد از تعویض</h2><p>' . $e($K[2]) . '</p>'
+            . '<h2>هزینه‌ی تعویض</h2><p>' . $priceTxt . '. اجرتِ نصب بسته به شهر و تعمیرگاه فرق می‌کنه و جدا از قیمتِ قطعه حساب می‌شه.</p>'
+            . '<h2>چه زمانی باید عوض بشه؟</h2><p>' . $e($K[1]) . '.</p>';
+        $excerpt = 'آموزش تعویض ' . $full . ': مراحل قدم‌به‌قدم، زمان و سختی کار، نکات بعد از تعویض و هزینه.';
+        $kw = 'تعویض ' . $full;
+        $faq[] = ['تعویض ' . $full . ' چقدر زمان می‌برد؟', $X[2] . '.'];
+        $faq[] = ['می‌توانم ' . $full . ' را خودم عوض کنم؟', 'مراحلِ کلی: ' . implode('؛ ', array_slice($X[1], 0, 3)) . ' و ... . اگه ابزار و تجربه‌ی کافی ندارید، کار رو به تعمیرکار بسپارید.'];
+        $faq[] = ['بعد از تعویضِ ' . $pname . ' چه کاری لازم است؟', $K[2]];
     } else {
-        $title = 'علائم خرابی ' . $full . ' و زمان تعویض | ' . $modelEn . ' ' . $pen . ' Symptoms';
-        $slugBase = get_post_field('post_name', $pid) . '-symptoms';
+        if (empty($X[3])) return null;
+        $title = 'عمر مفید ' . $fullT . ' و نکات نگهداری | ' . trim($carEn . ' ' . $pen) . ' Lifespan & Care';
+        $slug = $base . '-lifespan-care';
         $intro = [
-            "<b>{$pname}</b> در <b>{$bfa} {$men}</b> هم مثلِ هر قطعه‌ی دیگه عمرِ مشخصی داره. با شناختنِ نشانه‌های خرابی، قبل از اینکه مشکل بزرگ‌تر بشه اقدام کنید.",
-            "چطور بفهمیم <b>{$full}</b> خراب شده؟ در این مطلبِ کوتاه علائمِ رایج و زمانِ مناسبِ تعویض رو می‌خونید.",
-            "اگه به خرابیِ <b>{$pname}</b> ماشینِ <b>{$bfa} {$men}</b> شک دارید، این نشانه‌ها رو بررسی کنید.",
+            "<b>{$e($full)}</b> چقدر عمر می‌کنه و چطور می‌شه دیرتر عوضش کرد؟ چند عادتِ ساده هزینه‌ی نگهداریِ ماشین رو کم می‌کنه.",
+            "عمرِ <b>{$e($pname)}</b> در <b>{$e($car)}</b> فقط به کیفیتِ قطعه بستگی نداره؛ نحوه‌ی استفاده و نگهداری هم به همون اندازه مهمه.",
+            "اگه می‌خواید <b>{$e($pname)}</b> ماشینتون (<b>{$e($car)}</b>) بیشتر عمر کنه، این نکات رو رعایت کنید.",
         ][$v];
-        $body = '<p>' . $intro . '</p>'
-            . '<h2>علائم خرابی ' . esc_html($full) . '</h2>' . $li($K[0])
-            . '<h2>زمان تعویض</h2><p>' . esc_html($K[1]) . '. اگه یکی از نشانه‌های بالا رو دیدید، تعویض رو عقب نندازید.</p>'
-            . '<h2>نکته‌ی تعویض</h2><p>' . esc_html($K[2]) . '</p>'
-            . '<p>' . $priceTxt . '. ' . esc_html($short) . '</p>' . $links;
-        $excerpt = 'علائم خرابی ' . $full . '، زمان مناسب تعویض و نکات خرید قطعه‌ی سالم.';
-        $kw = 'علائم خرابی ' . $pname . ' ' . $men;
+        $body = '<p>' . $intro . '</p><p>' . $carLine . '</p>'
+            . '<h2>عمر مفید ' . $e($full) . '</h2><p>' . $e($K[1]) . '. این عدد میانگینه و با شرایطِ رانندگی کم و زیاد می‌شه.</p>'
+            . '<h2>چه چیزهایی عمرش رو کم می‌کنه؟</h2>' . $ul($X[0])
+            . '<h2>نکات نگهداری</h2>' . $ul($X[3])
+            . '<h2>نشانه‌های پایانِ عمر</h2>' . $ul(array_slice($K[0], 0, 3))
+            . ($risk !== '' ? '<p>' . $e($risk) . '</p>' : '')
+            . '<h2>قیمت ' . $e($full) . '</h2><p>' . $priceTxt . '.</p>';
+        $excerpt = 'عمر مفید ' . $full . '، عواملی که عمرش را کم می‌کند، نکات نگهداری و نشانه‌های پایان عمر.';
+        $kw = 'عمر ' . $full;
+        $faq[] = ['عمر مفید ' . $full . ' چقدر است؟', $K[1] . '.'];
+        $faq[] = ['چطور عمرِ ' . $pname . ' را بیشتر کنیم؟', implode('؛ ', $X[3]) . '.'];
+        $faq[] = ['چه چیزی باعثِ خرابیِ زودرسِ ' . $pname . ' می‌شود؟', implode('؛ ', $X[0]) . '.'];
     }
-    $slug = sanitize_title($slugBase);
-    if ($slug === '' || get_page_by_path($slug, OBJECT, 'ap_article')) return false;
-    $id = wp_insert_post(['post_type' => 'ap_article', 'post_status' => 'publish', 'post_name' => $slug, 'post_title' => $title,
-        'post_excerpt' => $excerpt, 'post_content' => $body]);
+    $body .= '<h2>پرسش‌های پرتکرار</h2>';
+    foreach ($faq as $f) $body .= '<h3>' . $e($f[0]) . '</h3><p>' . $e($f[1]) . '</p>';
+    $body .= $sibHtml . $links;
+    return ['key' => $genKey, 'title' => $title, 'slug' => sanitize_title($slug), 'excerpt' => $excerpt, 'kw' => $kw, 'body' => $body, 'faq' => $faq, 'cslug' => $cslug];
+}
+function ap_art_save_meta($id, $a, $veh, $pid) {
+    update_post_meta($id, '_ap_gen_key', $a['key']);
+    update_post_meta($id, '_ap_gen_v', AP_ART_VER);
+    update_post_meta($id, '_ap_faq', wp_slash(wp_json_encode($a['faq'], JSON_UNESCAPED_UNICODE)));
+    update_post_meta($id, '_ap_rel', wp_slash(wp_json_encode(['veh' => (string) $veh, 'cats' => [$a['cslug']], 'ids' => [(int) $pid]], JSON_UNESCAPED_UNICODE)));
+    ap_art_seo_meta($id, $a['title'], $a['excerpt'], $a['kw']);
+}
+/* یک مقاله برای [مدل، قطعه، نوعِ مقاله]؛ false اگه قبلاً ساخته شده یا داده کافی نیست */
+function ap_art_generate_one($veh, $ps, $pid, $topic) {
+    global $wpdb;
+    if ($wpdb->get_var($wpdb->prepare("SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_ap_gen_key' AND meta_value = %s LIMIT 1", $veh . ':' . $ps . ':' . $topic))) return false;
+    $a = ap_art_build($veh, $ps, $pid, $topic);
+    if (!$a || $a['slug'] === '' || get_page_by_path($a['slug'], OBJECT, 'ap_article')) return false;
+    $id = wp_insert_post(['post_type' => 'ap_article', 'post_status' => 'publish', 'post_name' => $a['slug'], 'post_title' => $a['title'],
+        'post_excerpt' => $a['excerpt'], 'post_content' => wp_slash($a['body'])]);
     if (!$id || is_wp_error($id)) return false;
-    update_post_meta($id, '_ap_gen_key', $genKey);
-    update_post_meta($id, '_ap_rel', wp_json_encode(['veh' => (string) $veh, 'cats' => [$cslug], 'ids' => [$pid]], JSON_UNESCAPED_UNICODE));
-    ap_art_seo_meta($id, $title, $excerpt, $kw);
+    ap_art_save_meta($id, $a, $veh, $pid);
     return true;
 }
+/* مقاله‌های کوتاهِ نسخه‌ی قبل: همون نشانی، متنِ جدید */
+function ap_art_upgrade_batch($n = 40) {
+    global $wpdb;
+    $rows = $wpdb->get_results($wpdb->prepare("SELECT k.post_id, k.meta_value AS gk FROM {$wpdb->postmeta} k
+        JOIN {$wpdb->posts} p ON p.ID = k.post_id AND p.post_type = 'ap_article' AND p.post_status = 'publish'
+        LEFT JOIN {$wpdb->postmeta} v ON v.post_id = k.post_id AND v.meta_key = '_ap_gen_v'
+        WHERE k.meta_key = '_ap_gen_key' AND v.meta_id IS NULL LIMIT %d", $n));
+    $done = 0;
+    foreach ((array) $rows as $r) {
+        $id = (int) $r->post_id;
+        update_post_meta($id, '_ap_gen_v', AP_ART_VER);   /* حتی اگه نشه ساخت، دوباره سراغش نمیایم */
+        $bits = explode(':', (string) $r->gk);
+        if (count($bits) !== 3) continue;
+        $rel = json_decode((string) get_post_meta($id, '_ap_rel', true), true);
+        $pid = (int) ($rel['ids'][0] ?? 0);
+        $a = $pid ? ap_art_build((int) $bits[0], $bits[1], $pid, $bits[2]) : null;
+        if (!$a) continue;
+        /* اسلاگ صریحاً همون قبلی می‌مونه (نشانی عوض نمی‌شه) */
+        wp_update_post(['ID' => $id, 'post_name' => get_post_field('post_name', $id), 'post_title' => $a['title'], 'post_excerpt' => $a['excerpt'], 'post_content' => wp_slash($a['body'])]);
+        ap_art_save_meta($id, $a, (int) $bits[0], $pid);
+        $done++;
+    }
+    return ['found' => count((array) $rows), 'done' => $done];
+}
+function ap_art_count() { return (int) (wp_count_posts('ap_article')->publish ?? 0); }
 function ap_art_run_batch($n = AP_ART_DAILY) {
     if (get_transient('ap_art_lock')) return 0;
     set_transient('ap_art_lock', 1, 900);
     @set_time_limit(600);
+    global $wpdb;
     $made = 0;
-    $cursor = (int) get_option('ap_art_cursor', 0);
-    $combos = ap_art_combos();
-    $total = count($combos) * 2;
+    $have = array_flip((array) $wpdb->get_col("SELECT meta_value FROM {$wpdb->postmeta} WHERE meta_key = '_ap_gen_key'"));
+    $queue = ap_art_queue();
     $tries = 0;
-    while ($made < $n && $cursor < $total && $tries < $n * 6) {
-        $c = $combos[intdiv($cursor, 2)];
-        $topic = $cursor % 2 === 0 ? 'guide' : 'symptoms';
-        if (ap_art_generate_one($c[0], $c[1], $c[2], $topic)) $made++;
-        $cursor++; $tries++;
+    foreach ($queue as $c) {
+        if ($made >= $n || $tries >= $n * 8) break;
+        if (isset($have[$c[4] . ':' . $c[5] . ':' . $c[7]])) continue;
+        $tries++;
+        if (ap_art_generate_one($c[4], $c[5], $c[6], $c[7])) $made++;
     }
-    update_option('ap_art_cursor', $cursor, false);
-    update_option('ap_art_last', ['date' => (new DateTime('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d'), 'made' => $made, 'cursor' => $cursor, 'total' => $total], false);
+    update_option('ap_art_last', ['date' => (new DateTime('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d'), 'made' => $made, 'total' => count($queue), 'have' => count($have) + $made, 'count' => ap_art_count()], false);
     if ($made && function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['articles']);
     delete_transient('ap_art_lock');
     return $made;
@@ -316,20 +467,33 @@ function ap_art_next_16() {
 add_action('init', function () { if (!wp_next_scheduled('ap_art_daily')) wp_schedule_event(ap_art_next_16(), 'daily', 'ap_art_daily'); });
 add_action('ap_art_daily', function () { ap_art_run_batch(); });
 add_action('shutdown', function () {
+    if (get_transient('ap_art_lock') || get_transient('ap_art_tried')) return;
     $tz = new DateTimeZone('Asia/Tehran');
     $now = new DateTime('now', $tz);
-    /* شروعِ اولیه: یک‌بار ۶۰ مقاله همون اول (منتظرِ ساعتِ ۱۶ نمی‌مونه) */
-    $boot = !get_option('ap_art_boot_v1');
-    if (!$boot && (int) $now->format('G') < 16) return;
-    $last = (array) get_option('ap_art_last', []);
-    if ((!$boot && ($last['date'] ?? '') === $now->format('Y-m-d')) || get_transient('ap_art_lock') || get_transient('ap_art_tried')) return;
-    set_transient('ap_art_tried', 1, 600);
+    /* ۱) به‌روزرسانیِ مقاله‌های نسخه‌ی قبل  ۲) رسوندنِ تعداد به AP_ART_TARGET  ۳) سهمِ روزانه بعد از ساعتِ ۱۶ */
+    $upgrade = get_option('ap_art_upgrade_v2') !== 'done';
+    $boost = !$upgrade && get_option('ap_art_boost_v2') !== 'done';
+    if (!$upgrade && !$boost) {
+        if ((int) $now->format('G') < 16) return;
+        $last = (array) get_option('ap_art_last', []);
+        if (($last['date'] ?? '') === $now->format('Y-m-d')) return;
+    }
+    set_transient('ap_art_tried', 1, ($upgrade || $boost) ? 90 : 600);
     if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
     elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request();
     elseif (!is_admin()) return;
     @ignore_user_abort(true);
-    if ($boot) { update_option('ap_art_boot_v1', time(), false); ap_art_run_batch(60); }
-    else ap_art_run_batch();
+    if ($upgrade) {
+        @set_time_limit(300);
+        $r = ap_art_upgrade_batch(40);
+        if (!$r['found']) update_option('ap_art_upgrade_v2', 'done', false);
+        if (function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['articles']);
+    } elseif ($boost) {
+        $left = AP_ART_TARGET - ap_art_count();
+        if ($left <= 0 || !ap_art_run_batch(min(40, $left))) update_option('ap_art_boost_v2', 'done', false);
+    } else {
+        ap_art_run_batch();
+    }
 }, 998);
 
 /* =========================================================================

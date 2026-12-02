@@ -37,13 +37,20 @@ if (function_exists('is_singular') && is_singular('ap_article')) {
         <link rel="canonical" href="<?php echo esc_url(get_permalink($aid)); ?>">
         <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
         <meta property="og:type" content="article"><meta property="og:title" content="<?php echo esc_attr($atitle); ?>"><meta property="og:url" content="<?php echo esc_url(get_permalink($aid)); ?>">
-        <script type="application/ld+json"><?php echo wp_json_encode(['@context' => 'https://schema.org', '@graph' => [
+        <?php $a_desc = $aexcerpt !== '' ? $aexcerpt : wp_trim_words(wp_strip_all_tags($acontent), 30);
+        $a_img = $aimg ?: (function_exists('ap_logo_url') ? ap_logo_url() : '');
+        $a_faq = [];
+        foreach ((array) json_decode((string) get_post_meta($aid, '_ap_faq', true), true) as $f) if (is_array($f) && !empty($f[0]) && !empty($f[1])) $a_faq[] = ['@type' => 'Question', 'name' => $f[0], 'acceptedAnswer' => ['@type' => 'Answer', 'text' => $f[1]]]; ?>
+        <meta property="og:description" content="<?php echo esc_attr($a_desc); ?>"><meta property="og:site_name" content="<?php echo esc_attr(get_bloginfo('name')); ?>"><meta property="og:locale" content="fa_IR">
+        <?php if ($a_img): ?><meta property="og:image" content="<?php echo esc_url($a_img); ?>"><meta name="twitter:card" content="<?php echo $aimg ? 'summary_large_image' : 'summary'; ?>"><?php endif; ?>
+        <meta property="article:published_time" content="<?php echo esc_attr(get_the_date('c', $aid)); ?>"><meta property="article:modified_time" content="<?php echo esc_attr(get_the_modified_date('c', $aid)); ?>">
+        <script type="application/ld+json"><?php echo wp_json_encode(['@context' => 'https://schema.org', '@graph' => array_merge($a_faq ? [['@type' => 'FAQPage', '@id' => get_permalink($aid) . '#faq', 'mainEntity' => $a_faq]] : [], [
             ['@type' => 'Article', 'headline' => $atitle, 'description' => $aexcerpt, 'datePublished' => get_the_date('c', $aid), 'dateModified' => get_the_modified_date('c', $aid),
              'mainEntityOfPage' => get_permalink($aid), 'inLanguage' => 'fa-IR', 'author' => ['@type' => 'Organization', 'name' => get_bloginfo('name')], 'publisher' => ['@id' => home_url('/#organization')]],
             ['@type' => 'BreadcrumbList', 'itemListElement' => [
                 ['@type' => 'ListItem', 'position' => 1, 'name' => get_bloginfo('name'), 'item' => home_url('/')],
                 ['@type' => 'ListItem', 'position' => 2, 'name' => 'مقالات', 'item' => home_url('/blog/')],
-                ['@type' => 'ListItem', 'position' => 3, 'name' => $atitle, 'item' => get_permalink($aid)]]]]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?></script>
+                ['@type' => 'ListItem', 'position' => 3, 'name' => $atitle, 'item' => get_permalink($aid)]]]])], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?></script>
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
@@ -58,7 +65,8 @@ if (function_exists('is_singular') && is_singular('ap_article')) {
             .article-page .body-content{background:#fff; border-radius:18px; padding:20px 18px; font-size:14px; line-height:2; color:#3a3846; box-shadow:0 14px 34px rgba(0,0,0,.06);}
             .article-page .body-content h2{font-size:16px; margin:18px 0 8px; line-height:1.7;}
             .article-page .body-content h3{font-size:15px; margin:14px 0 6px;}
-            .article-page .body-content ul{padding-right:20px; margin:0 0 12px;}
+            .article-page .body-content ul, .article-page .body-content ol{padding-right:20px; margin:0 0 12px;}
+            .article-page .body-content a{color:#B3122E;}
             .article-page .body-content li{margin-bottom:4px;}
             .article-page .body-content img{max-width:100%; border-radius:12px; margin:14px 0;}
             .article-page .body-content p{margin-bottom:12px;}
@@ -598,13 +606,14 @@ if (function_exists('is_singular') && is_singular('ap_product')) {
                 $decoded = json_decode($raw, true);
                 return is_array($decoded) ? $decoded : [];
             })(),
-            'description' => apply_filters('the_content', get_post_field('post_content', $pid)),
+            'description' => apply_filters('the_content', get_post_field('post_content', $pid)) . (function_exists('ap_sp_extra_html') ? ap_sp_extra_html($pid) : ''),
             'reviewsListHtml' => $reviews_list_html,
             'reviewsFormHtml' => $reviews_form_html,
             'reviewsCount'    => $reviews_count,
         ];
 
-        $safe_title = esc_html($single_product['title']) . ' | ' . get_bloginfo('name');
+        $sp_t = function_exists('ap_sp_seo_title') ? ap_sp_seo_title($pid) : '';
+        $safe_title = $sp_t !== '' ? esc_html($sp_t) : esc_html($single_product['title']) . ' | ' . get_bloginfo('name');
         $html = preg_replace('#<title>.*?</title>#su', '<title>' . $safe_title . '</title>', $html, 1);
     }
 } elseif (function_exists('is_tax') && is_tax('ap_cat')) {
@@ -728,12 +737,17 @@ if (stripos($seo_head, 'name="description"') === false) {
     $desc = '';
     if ($is_prod) $desc = (string) get_post_meta($qid, '_ap_short_desc', true) ?: wp_strip_all_tags(get_post_field('post_content', $qid));
     elseif ($ap_combo) $desc = 'خرید ' . $ap_combo['title'] . '؛ اورجینال و آفتر مارکت با گارانتی اصالت و قیمت روز.';
+    elseif ($is_veh && function_exists('ap_sp_vehicle_desc') && ($sp_vd = ap_sp_vehicle_desc(get_queried_object())) !== '') $desc = $sp_vd;
     elseif ($is_veh && !empty($cat_seo_desc)) $desc = $cat_seo_desc;
-    elseif (!$is_cat) $desc = 'فروشگاه تخصصی قطعات یدکی خودرو؛ قطعات موتوری، بدنه، برقی و جلوبندی خودروهای چینی و داخلی، اورجینال و آفتر مارکت.';
-    if ($desc !== '') $seo_head .= '<meta name="description" content="' . esc_attr(wp_trim_words(wp_strip_all_tags($desc), 30, '...')) . '">';
-} else {
-    $inject = preg_replace('#<meta name="description"[^>]*>#', '', $inject); // تکراری نشه
+    elseif ($is_cat) $desc = !empty($cat_seo_desc) ? $cat_seo_desc : (function_exists('ap_sp_cat_desc') ? ap_sp_cat_desc(get_queried_object()) : '');
+    else $desc = 'فروشگاه تخصصی قطعات یدکی خودرو؛ قطعات موتوری، بدنه، برقی و جلوبندی خودروهای چینی و داخلی، اورجینال و آفتر مارکت.';
+    if ($is_prod && function_exists('ap_sp_seo_desc') && ($sp_d = ap_sp_seo_desc($qid)) !== '') $desc = $sp_d;
+    if ($desc !== '') $seo_head .= '<meta name="description" content="' . esc_attr(wp_trim_words(wp_strip_all_tags($desc), 34, '...')) . '">';
 }
+/* فقط یک توضیحِ متا و یک <title> در صفحه بمونه (قبلاً هر دو دوبار چاپ می‌شدن) */
+if (stripos($seo_head, 'name="description"') !== false) $inject = preg_replace('#<meta name="description"[^>]*>#', '', $inject);
+if (stripos($seo_head, '<title') !== false) $html = preg_replace('#<title>.*?</title>#su', '', $html, 1);
+if (function_exists('ap_sp_head_fix')) $seo_head = ap_sp_head_fix($seo_head, $is_prod ? (int) $qid : 0);
 $ssr = '';
 if ($is_prod) {
     $p_title = get_the_title($qid);
@@ -742,24 +756,21 @@ if ($is_prod) {
     $p_vp    = function_exists('ap_variant_prices') ? array_values(ap_variant_prices($qid)) : [];
     $p_base  = (int) get_post_meta($qid, '_ap_price', true);
     $p_all   = array_filter(array_merge($p_vp, $p_base > 0 ? [$p_base] : []));
-    $schema  = ['@context' => 'https://schema.org', '@type' => 'Product', 'name' => $p_title, 'url' => get_permalink($qid),
-                'description' => $p_desc ?: wp_trim_words(wp_strip_all_tags(get_post_field('post_content', $qid)), 40, '...'),
-                ];
-    if ($p_imgs) $schema['image'] = $p_imgs;
-    if ($p_all) $schema['offers'] = ['@type' => 'AggregateOffer', 'priceCurrency' => 'IRR', 'lowPrice' => min($p_all) * 10, 'highPrice' => max($p_all) * 10,
-                                     'offerCount' => count($p_all), 'availability' => 'https://schema.org/InStock', 'url' => get_permalink($qid)];
-    if (stripos($seo_head, '"Product"') === false) $seo_head .= '<script type="application/ld+json">' . wp_json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . '</script>';
-    /* نسخه‌ی HTMLِ محتوا برای خزنده‌ها؛ به‌محضِ اجرای جاوااسکریپت، نسخه‌ی کاملِ صفحه جاش رو می‌گیره */
-    $terms = get_the_terms($qid, 'ap_cat');
-    $crumbs = '';
-    if ($terms && !is_wp_error($terms)) {
-        foreach (array_reverse(get_ancestors($terms[0]->term_id, 'ap_cat')) as $aid) { $t = get_term($aid, 'ap_cat'); if ($t) $crumbs .= '<a href="' . esc_url(get_term_link($t)) . '">' . esc_html($t->name) . '</a> › '; }
-        $crumbs .= '<a href="' . esc_url(get_term_link($terms[0])) . '">' . esc_html($terms[0]->name) . '</a>';
+    if (function_exists('ap_sp_schema')) {
+        /* اسکیمای کامل (Product + مسیر + پرسش‌ها)، محتوای یکتای هر محصول و نسخه‌ی HTML برای خزنده‌ها — seo-product.php */
+        if (strpos($seo_head, '"@type":"Product"') === false) $seo_head .= ap_sp_schema($qid);
+        $seo_head .= ap_sp_css();
+        $ssr = ap_sp_ssr($qid);
+    } else {
+        $schema  = ['@context' => 'https://schema.org', '@type' => 'Product', 'name' => $p_title, 'url' => get_permalink($qid),
+                    'description' => $p_desc ?: wp_trim_words(wp_strip_all_tags(get_post_field('post_content', $qid)), 40, '...')];
+        if ($p_imgs) $schema['image'] = $p_imgs;
+        if ($p_all) $schema['offers'] = ['@type' => 'AggregateOffer', 'priceCurrency' => 'IRR', 'lowPrice' => min($p_all) * 10, 'highPrice' => max($p_all) * 10,
+                                         'offerCount' => count($p_all), 'availability' => 'https://schema.org/InStock', 'url' => get_permalink($qid)];
+        if (stripos($seo_head, '"Product"') === false) $seo_head .= '<script type="application/ld+json">' . wp_json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . '</script>';
+        $ssr = '<main id="apSsr"><h1>' . esc_html($p_title) . '</h1>' . ($p_desc ? '<p>' . esc_html($p_desc) . '</p>' : '')
+             . '<div>' . apply_filters('the_content', get_post_field('post_content', $qid)) . '</div></main>';
     }
-    $ssr = '<main id="apSsr"><nav>' . $crumbs . '</nav><h1>' . esc_html($p_title) . '</h1>'
-         . ($p_imgs ? '<img src="' . esc_url($p_imgs[0]) . '" alt="' . esc_attr($p_title) . '" width="600" height="600">' : '')
-         . ($p_desc ? '<p>' . esc_html($p_desc) . '</p>' : '')
-         . '<div>' . apply_filters('the_content', get_post_field('post_content', $qid)) . '</div></main>';
 } elseif ($is_cat) {
     $term = get_queried_object();
     $ids = get_posts(['post_type' => 'ap_product', 'post_status' => 'publish', 'numberposts' => 200, 'fields' => 'ids',
