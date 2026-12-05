@@ -6042,14 +6042,14 @@ function renderRelatedProducts(){
   const sp = window.AP_SINGLE_PRODUCT || PRODUCTS.find(p => String(p.id) === String(SINGLE_VIEW_ID));
   if(sp && sp.color) sp.color = brandCardColor(sp.color);
   if(!sp) return;
-  /* حداکثر ۲۰ محصولِ مشابه (اول همون خودرو، بعد همون دسته)؛ رندرِ هزاران کارت گوشی رو هنگ می‌کرد */
-  const sid = String(sp.id), sv = (sp.vehicles||[]).map(String);
+  /* حداکثر ۲۰ محصولِ مشابه: اول قطعه‌های همون مدل، بعد همین قطعه برای سایرِ مدل‌ها؛ رندرِ هزاران کارت گوشی رو هنگ می‌کرد */
+  const sid = String(sp.id), full = PRODUCTS.find(p => String(p.id) === sid) || sp;
+  const models = (full.vt || []).map(String);
   const same = p => String(p.id) !== sid;
-  const byCar = sv.length ? PRODUCTS.filter(p => same(p) && (p.vehicles||[]).some(v => sv.includes(String(v)))) : [];
-  const byCat = PRODUCTS.filter(p => same(p) && (p.cats||[p.cat]).includes(sp.cat));
+  const byModel = models.length ? PRODUCTS.filter(p => same(p) && (p.vt||[]).some(v => models.includes(String(v)))) : [];
+  const byCat = PRODUCTS.filter(p => same(p) && (p.cats||[p.cat]).includes(full.cat || sp.cat));
   const seen = new Set(), out = [];
-  const carSet = new Set(byCar);
-  for(const p of byCat.filter(p => carSet.has(p)).concat(byCar, byCat, PRODUCTS.filter(same))){
+  for(const p of byModel.concat(byCat, PRODUCTS.filter(same))){
     if(seen.has(p.id)) continue; seen.add(p.id); out.push(p); if(out.length >= 20) break;
   }
   render(out);
