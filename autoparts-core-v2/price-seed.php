@@ -111,6 +111,7 @@ function ap_img_seed_batch($file, $pos, $n = 8) {
         if (!$pid || get_post_thumbnail_id($pid) || trim((string) get_post_meta($pid, '_ap_gallery', true)) !== '') continue;   /* عکسِ مالک */
         $att = media_sideload_image($url, $pid, trim(explode('|', get_the_title($pid))[0]), 'id');
         if (is_wp_error($att) || !$att) continue;
+        try { ap_img_trim($att); } catch (\Throwable $e) { update_post_meta((int) $att, '_ap_trim', 'err'); }
         set_post_thumbnail($pid, $att);
         update_post_meta((int) $att, '_wp_attachment_image_alt', trim(explode('|', get_the_title($pid))[0]));
         update_post_meta($pid, '_ap_img_src', basename($file));
@@ -118,6 +119,80 @@ function ap_img_seed_batch($file, $pos, $n = 8) {
     }
     return [count($slugs), $set, $pos + count($slugs) >= count($map)];
 }
+/* ---------- حذفِ حاشیه‌ی سفیدِ پهنِ عکس‌های seed (به خواستِ مالک، ۱۵ آذر ۱۴۰۵) ----------
+   عکس‌های automoby قطعه رو کوچک وسطِ یه مربعِ سفیدِ بزرگ دارن؛ دورِ قطعه بُریده می‌شه (با حاشیه‌ی کمِ یکسان)،
+   مربع می‌مونه و با نامِ تازه (`-t.jpg`) ذخیره می‌شه تا کشِ مرورگر عکسِ قبلی رو نشون نده. نشانه: متای `_ap_trim` روی پیوست. */
+function ap_img_trim($att) {
+    $att = (int) $att;
+    if (!$att || get_post_meta($att, '_ap_trim', true) || !function_exists('imagecreatefromstring') || !function_exists('imagecreatetruecolor')) return false;
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    $file = get_attached_file($att);
+    if (!$file || !is_file($file)) { update_post_meta($att, '_ap_trim', 'nofile'); return false; }
+    $im = @imagecreatefromstring((string) file_get_contents($file));
+    if (!$im && function_exists('wp_get_image_editor')) {   /* GD بدونِ webp: اول با ویرایشگرِ وردپرس (Imagick) به jpg */
+        $ed = wp_get_image_editor($file);
+        $tmp = wp_tempnam('ap-trim') . '.png';
+        if (!is_wp_error($ed) && !is_wp_error($ed->save($tmp, 'image/png'))) $im = @imagecreatefromstring((string) file_get_contents($tmp));
+        @unlink($tmp);
+    }
+    if (!$im) { update_post_meta($att, '_ap_trim', 'bad'); return false; }
+    $W = imagesx($im); $H = imagesy($im);
+    $l = $W; $t = $H; $r = -1; $b = -1;
+    $step = max(1, (int) floor(max($W, $H) / 600));
+    for ($y = 0; $y < $H; $y += $step) {
+        for ($x = 0; $x < $W; $x += $step) {
+            $c = imagecolorat($im, $x, $y);
+            $a = ($c >> 24) & 0x7F; $R = ($c >> 16) & 0xFF; $G = ($c >> 8) & 0xFF; $B = $c & 0xFF;
+            if ($a < 100 && ($R < 238 || $G < 238 || $B < 238)) {
+                if ($x < $l) $l = $x; if ($x > $r) $r = $x; if ($y < $t) $t = $y; if ($y > $b) $b = $y;
+            }
+        }
+    }
+    $bw = $r - $l + 1; $bh = $b - $t + 1;
+    /* عکسِ خالی، یا قطعه‌ای که همین حالا تقریباً تا لبه‌ست: دست نمی‌خوره */
+    if ($r < 0 || max($bw / $W, $bh / $H) > 0.9) { imagedestroy($im); update_post_meta($att, '_ap_trim', 'skip'); return false; }
+    $side = (int) ceil(max($bw, $bh) * 1.1);
+    $out = imagecreatetruecolor($side, $side);
+    imagefill($out, 0, 0, imagecolorallocate($out, 255, 255, 255));
+    imagecopy($out, $im, (int) (($side - $bw) / 2), (int) (($side - $bh) / 2), $l, $t, $bw, $bh);
+    imagedestroy($im);
+    if ($side < 600) {   /* عکسِ کوچک بعد از بُرش: تا ۶۰۰ پیکسل بزرگ می‌شه که در صفحه‌ی محصول تار نباشه */
+        $big = imagecreatetruecolor(600, 600);
+        imagecopyresampled($big, $out, 0, 0, 0, 0, 600, 600, $side, $side);
+        imagedestroy($out); $out = $big;
+    }
+    $base = preg_replace('/\.[a-z0-9]+$/i', '', $file);
+    if (function_exists('imagejpeg')) { $new = $base . '-t.jpg'; $mime = 'image/jpeg'; $ok = imagejpeg($out, $new, 88); }
+    elseif (function_exists('imagepng')) { $new = $base . '-t.png'; $mime = 'image/png'; $ok = imagepng($out, $new, 8); }
+    else $ok = false;
+    imagedestroy($out);
+    if (!$ok) { update_post_meta($att, '_ap_trim', 'fail'); return false; }
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    update_attached_file($att, $new);
+    wp_update_post(['ID' => $att, 'post_mime_type' => $mime]);
+    wp_update_attachment_metadata($att, wp_generate_attachment_metadata($att, $new));
+    update_post_meta($att, '_ap_trim', 1);
+    return true;
+}
+/* کارِ یک‌باره برای عکس‌هایی که قبلاً گذاشته شدن: ۲۰ تا در هر بار، در shutdown */
+add_action('shutdown', function () {
+    if (get_option('ap_img_trim_v1') || get_transient('ap_img_trim_lock') || get_transient('ap_img_seed_lock')) return;
+    if (!function_exists('fastcgi_finish_request') && !function_exists('litespeed_finish_request') && !is_admin()) return;
+    global $wpdb;
+    $ids = $wpdb->get_col("SELECT pm.meta_value FROM {$wpdb->postmeta} s JOIN {$wpdb->postmeta} pm ON pm.post_id = s.post_id AND pm.meta_key = '_thumbnail_id'
+        LEFT JOIN {$wpdb->postmeta} tr ON tr.post_id = pm.meta_value AND tr.meta_key = '_ap_trim'
+        WHERE s.meta_key = '_ap_img_src' AND tr.meta_id IS NULL LIMIT 20");
+    if (!$ids) { update_option('ap_img_trim_v1', time(), false); return; }
+    set_transient('ap_img_trim_lock', 1, 180);
+    if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+    elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request();
+    @ignore_user_abort(true); @set_time_limit(180);
+    $n = 0;
+    foreach ($ids as $att) { try { if (ap_img_trim($att)) $n++; } catch (\Throwable $e) { update_post_meta((int) $att, '_ap_trim', 'err'); } }
+    if ($n && function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['products']);
+    delete_transient('ap_img_trim_lock');
+}, 999);
 add_action('shutdown', function () {
     $done = (array) get_option('ap_img_seed_done', []);
     $todo = array_values(array_filter(ap_img_seed_files(), function ($f) use ($done) { return !in_array(basename($f), $done, true); }));
