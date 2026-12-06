@@ -293,7 +293,7 @@ function ap_art_build($veh, $ps, $pid, $topic) {
         foreach ($pick as $s) $sibHtml .= '<li><a href="' . esc_url(get_permalink($s)) . '">' . $e(trim(explode('|', $s->post_title)[0])) . '</a></li>';
         $sibHtml .= '</ul>';
     }
-    $links = '<p>📌 <a href="' . esc_url($i['url']) . '">خرید ' . $e($full) . '</a> — <a href="' . esc_url($combo) . '">همه‌ی ' . $e($cname . ' ' . $car) . '</a> — <a href="' . esc_url($priceUrl) . '">لیست قیمت قطعات ' . $e($car) . '</a></p>';
+    $links = '<p><a href="' . esc_url($i['url']) . '">خرید ' . $e($full) . '</a> — <a href="' . esc_url($combo) . '">همه‌ی ' . $e($cname . ' ' . $car) . '</a> — <a href="' . esc_url($priceUrl) . '">لیست قیمت قطعات ' . $e($car) . '</a></p>';
     $qualTitle = $q ? 'اورجینال یا درجه یک؟' : ($brands ? 'کدام برند را انتخاب کنیم؟' : 'کیفیتِ قطعه');
     $qualTxt = $q ? $e($pname) . ' برای ' . $e($car) . ' در ' . $e(ap_sp_digits(count($q))) . ' کیفیت (' . $e(implode('، ', $q)) . ') عرضه می‌شه. اورجینال دقیقاً مطابقِ قطعه‌ی کارخانه‌ست و بیشترین دوام رو داره؛ درجه یک (آفترمارکت) انتخابِ اقتصادی‌تریه و برای استفاده‌ی روزمره جواب می‌ده.'
         : ($brands ? 'برندهای موجود برای ' . $e($car) . ': ' . $e(implode('، ', array_slice($brands, 0, 8))) . '. برندهای شناخته‌شده قیمتِ بالاتری دارن ولی عمر و کیفیتِ یکنواخت‌تری می‌دن؛ برندهای ایرانی انتخابِ اقتصادی‌ترن.'
