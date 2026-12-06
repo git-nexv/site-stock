@@ -167,7 +167,8 @@ function ap_art_more_html($aid) {
     if (count($ids) < 3) $ids = get_posts(['post_type' => 'ap_article', 'post_status' => 'publish', 'numberposts' => 6, 'post__not_in' => [(int) $aid], 'fields' => 'ids']);
     if (!$ids) return '';
     $h = '<section class="art-more"><h2>مقاله‌های مرتبط</h2><ul>';
-    foreach ($ids as $id) $h .= '<li><a href="' . esc_url(get_permalink($id)) . '">' . esc_html(ap_art_display_title(get_the_title($id))) . '</a></li>';
+    foreach ($ids as $id) $h .= '<li><a href="' . esc_url(get_permalink($id)) . '">' . esc_html(ap_art_display_title(get_the_title($id)))
+        . (time() - (int) get_post_time('U', true, $id) < 48 * HOUR_IN_SECONDS ? ' <span style="display:inline-block;vertical-align:middle;background:#B3122E;color:#fff;font:800 9.5px/1 system-ui,sans-serif;letter-spacing:.5px;padding:4px 7px;border-radius:999px;margin-inline-start:4px">NEW</span>' : '') . '</a></li>';
     return $h . '</ul></section>';
 }
 function ap_art_css() {

@@ -371,6 +371,7 @@ function ap_wp_articles() {
             'image'   => $img ?: null,
             'url'     => get_permalink($p->ID),
             'date'    => get_the_date('Y-m-d', $p),
+            'ts'      => (int) get_post_time('U', true, $p),
         ];
     }
     return $out;
