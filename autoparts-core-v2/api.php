@@ -1452,6 +1452,7 @@ switch ($action) {
                 'phone' => $u['phone'] ?? '',
                 'email' => $u['email'] ?? '',
                 'password' => $u['password_plain'] ?? '',
+                'google' => !empty($u['google_id']),
                 'addresses' => $u['addresses'] ?? [],
                 'created_at' => $u['created_at'] ?? '',
             ];
