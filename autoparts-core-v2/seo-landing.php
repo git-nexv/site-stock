@@ -88,9 +88,55 @@ function ap_lp_cat($pid) {
 }
 
 /* ---------- صفحه‌های کلمه‌ی کلیدی ---------- */
+function ap_lp_part_list($part) {
+    global $wpdb;
+    $key = 'ap_lp_parts_' . $part . '_' . ap_lp_ver();
+    $ids = get_transient($key);
+    if (!is_array($ids)) {
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'ap_product'
+             AND post_status = 'publish' AND post_password = '' AND post_name LIKE %s
+             ORDER BY post_title LIMIT 100",
+            '%-' . $wpdb->esc_like($part)
+        ));
+        set_transient($key, $ids, HOUR_IN_SECONDS);
+    }
+    if (!$ids) return '<p>برای استعلام موجودی، مدل خودرو را هنگام تماس اعلام کنید.</p>';
+    $products = get_posts(['post_type' => 'ap_product', 'post_status' => 'publish',
+        'has_password' => false, 'post__in' => $ids, 'orderby' => 'post__in', 'numberposts' => count($ids)]);
+    $html = '<h2>انتخاب خودرو و مشاهده جزئیات قطعه</h2><ul class="grid">';
+    foreach ($products as $product) {
+        $price = ap_lp_price($product->ID);
+        $html .= '<li><a href="' . esc_url(get_permalink($product)) . '">' . esc_html(get_the_title($product))
+            . '<small>' . ($price ? 'از ' : '') . esc_html(ap_lp_money($price)) . '</small></a></li>';
+    }
+    return $html . '</ul>';
+}
+
 function ap_lp_keyword_pages() {
     $site = get_bloginfo('name') ?: 'کار تهران';
     return [
+        'front-brake-pads' => [
+            'title' => 'قیمت لنت ترمز جلو بر اساس مدل خودرو | کار تهران', 'h1' => 'قیمت لنت ترمز جلو بر اساس مدل خودرو',
+            'desc' => 'برای انتخاب لنت جلو، مدل، سال ساخت و تیپ خودرو را آماده کنید. در بعضی تیپ‌ها شکل لنت و نوع کالیپر متفاوت است.', 'kw' => 'قیمت لنت ترمز جلو بر اساس مدل خودرو',
+            'intro' => ['برای انتخاب لنت جلو، مدل، سال ساخت و تیپ خودرو را آماده کنید. در بعضی تیپ‌ها شکل لنت و نوع کالیپر متفاوت است.'],
+            'faq' => [['قیمت لنت برای یک چرخ است یا هر دو؟', 'تعداد قطعات بسته را از فروشنده بپرسید و قیمت یک دست کامل محور جلو را مقایسه کنید. پیش از نصب، تطابق شماره فنی را با تعمیرکار بررسی کنید.']],
+            'part' => 'front-brake-pads',
+        ],
+        'oil-filter' => [
+            'title' => 'قیمت فیلتر روغن خودرو | کار تهران', 'h1' => 'قیمت فیلتر روغن خودرو',
+            'desc' => 'برای خرید فیلتر روغن، نوع موتور و شماره فنی فیلتر قبلی را بررسی کنید. فیلترهای پیچی و کارتریجی قابل جایگزینی با هم نیستند.', 'kw' => 'قیمت فیلتر روغن خودرو',
+            'intro' => ['برای خرید فیلتر روغن، نوع موتور و شماره فنی فیلتر قبلی را بررسی کنید. فیلترهای پیچی و کارتریجی قابل جایگزینی با هم نیستند.'],
+            'faq' => [['آیا اندازه یکسان برای انتخاب فیلتر کافی است؟', 'خیر. مشخصات سوپاپ و محل آب‌بندی هم اهمیت دارند. کد موتور و شماره فنی پیشنهادی سازنده را هنگام تماس اعلام کنید.']],
+            'part' => 'oil-filter',
+        ],
+        'air-filter' => [
+            'title' => 'قیمت فیلتر هوای موتور خودرو | کار تهران', 'h1' => 'قیمت فیلتر هوای موتور خودرو',
+            'desc' => 'فیلتر هوای موتور با فیلتر کابین فرق دارد. برای انتخاب مدل مناسب، نوع موتور، شکل محفظه و ابعاد فیلتر قبلی را با مشخصات کالا تطبیق دهید.', 'kw' => 'قیمت فیلتر هوای موتور خودرو',
+            'intro' => ['فیلتر هوای موتور با فیلتر کابین فرق دارد. برای انتخاب مدل مناسب، نوع موتور، شکل محفظه و ابعاد فیلتر قبلی را با مشخصات کالا تطبیق دهید.'],
+            'faq' => [['برای استعلام فیلتر هوا چه اطلاعاتی بفرستم؟', 'مدل، سال ساخت و حجم موتور را بفرستید. اگر خودرو چند تیپ دارد، عکس برچسب یا کد فیلتر قبلی به تشخیص مدل کمک می‌کند.']],
+            'part' => 'air-filter',
+        ],
         'cartehran' => [
             'title' => 'کار تهران (CarTehran) | فروشگاه اینترنتی لوازم یدکی خودرو',
             'h1'    => 'کار تهران | CarTehran — فروشگاه آنلاین لوازم یدکی و قطعات خودرو',
@@ -270,6 +316,9 @@ function ap_lp_more_links($self) {
     $names = ['cartehran' => 'درباره کار تهران', 'spare-parts' => 'لوازم یدکی خودرو', 'car-parts' => 'قطعات خودرو', 'car-parts-tehran' => 'لوازم یدکی در تهران', 'chinese-car-parts' => 'قطعات خودروهای چینی'];
     foreach ($names as $k => $n) $links[] = [home_url("/$k/"), $n];
     $links[] = [home_url('/parts-price/'), 'لیست قیمت قطعات خودرو'];
+    foreach (ap_lp_keyword_pages() as $slug => $page) {
+        if (isset($page['part'])) $links[] = [home_url("/$slug/"), $page['h1']];
+    }
     $h = '<h2>صفحه‌های مرتبط</h2><ul class="grid">';
     foreach ($links as $l) if (untrailingslashit($l[0]) !== untrailingslashit($self)) $h .= '<li><a href="' . esc_url($l[0]) . '">' . esc_html($l[1]) . '</a></li>';
     return $h . '</ul>';
@@ -326,7 +375,8 @@ add_action('parse_request', function () {
 
     if (count($seg) === 1 && isset($kw[$seg[0]])) {
         $p = $kw[$seg[0]];
-        $body = '<h2>لوازم یدکی بر اساس برند خودرو</h2>' . ap_lp_brand_grid(false)
+        $body = isset($p['part']) ? ap_lp_part_list($p['part'])
+            : '<h2>لوازم یدکی بر اساس برند خودرو</h2>' . ap_lp_brand_grid(false)
               . '<h2>دسته‌بندی قطعات</h2>' . ap_lp_cat_grid();
         ap_lp_render(['url' => home_url('/' . $seg[0] . '/'), 'title' => $p['title'], 'h1' => $p['h1'], 'desc' => $p['desc'], 'kw' => $p['kw'],
             'intro' => $p['intro'], 'faq' => $p['faq'], 'body' => $body, 'crumbs' => [[$p['h1'], home_url('/' . $seg[0] . '/')]], 'org' => $seg[0] === 'cartehran']);
