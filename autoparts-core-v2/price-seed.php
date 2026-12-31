@@ -92,7 +92,7 @@ add_action('shutdown', function () {
     delete_transient('ap_price_seed_lock');
 }, 997);
 
-/* عکس‌ها از automoby.ir (به خواستِ مالک، ۱۴ آذر ۱۴۰۵)؛ فقط عکس‌هایی که با چشم بررسی شدن: بدونِ جعبه، نام یا واترمارک */
+/* عکس‌ها از automoby.ir (به خواستِ مالک، ۱۴ آذر ۱۴۰۵) و etemadyadak.com (۱۰ دی ۱۴۰۵)؛ فقط عکس‌هایی که با چشم بررسی شدن: بدونِ جعبه، نام یا واترمارک */
 /* ---------- عکسِ محصولاتِ بی‌عکس از seed/images-*.json ---------- */
 function ap_img_seed_files() { return (array) glob(get_template_directory() . '/seed/images-*.json'); }
 function ap_img_seed_batch($file, $pos, $n = 8) {
@@ -106,7 +106,7 @@ function ap_img_seed_batch($file, $pos, $n = 8) {
     $set = 0;
     foreach ($slugs as $slug) {
         $url = (string) $map[$slug];
-        if (!preg_match('/^[a-z0-9\-]+$/', (string) $slug) || !preg_match('#^https://static\.automoby\.ir/automoby-(products|staging)/[A-Za-z0-9_\-]+\.(jpe?g|png|webp)$#i', $url)) continue;
+        if (!preg_match('/^[a-z0-9\-]+$/', (string) $slug) || (!preg_match('#^https://static\.automoby\.ir/automoby-(products|staging)/[A-Za-z0-9_\-]+\.(jpe?g|png|webp)$#i', $url) && !preg_match('#^https://etemadyadak\.com/wp-content/uploads/\d{4}/\d{2}/[A-Za-z0-9_\-%]+\.(jpe?g|png|webp)$#i', $url))) continue;
         $pid = (int) $wpdb->get_var($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_type = 'ap_product' AND post_status = 'publish' AND post_name = %s LIMIT 1", $slug));
         if (!$pid || get_post_thumbnail_id($pid) || trim((string) get_post_meta($pid, '_ap_gallery', true)) !== '') continue;   /* عکسِ مالک */
         $att = media_sideload_image($url, $pid, trim(explode('|', get_the_title($pid))[0]), 'id');
