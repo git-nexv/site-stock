@@ -115,6 +115,9 @@ function ap_sp_seo_desc($pid) {
     if ($stored !== '' && mb_strpos($stored, 'با ضمانت اصالت و ارسال سریع') === false) return '';
     $i = ap_sp_info($pid);
     $d = 'خرید ' . $i['fullTitle'] . ($i['years'] !== '' ? ' مدل ' . $i['years'] : '');
+    if (preg_match('/^سپر (جلو|عقب)/u', $i['full'])) {
+        return $d . ' از کار تهران. برای استعلام قیمت، سال ساخت و تیپ خودرو را اعلام کنید و جای سنسور و متعلقات همراه سپر را بررسی کنید.';
+    }
     $q = ap_sp_group($i, 'کیفیت'); $b = ap_sp_group($i, 'برند');
     if ($q) $d .= ' در کیفیتِ ' . implode(' و ', array_slice(array_map(function ($x) { return trim(preg_replace('/\s*\(.*\)/u', '', $x)); }, $q), 0, 2));
     elseif ($b) $d .= ' از برندهای ' . implode('، ', array_slice($b, 0, 3));
@@ -205,7 +208,7 @@ function ap_sp_head_fix($head, $pid = 0) {
             elseif (!$imgs) $head = preg_replace('#(<meta name="twitter:card" content=")[^"]*(")#', '$1summary$2', $head);   /* لوگو مربعیه، نه عکسِ بزرگ */
         }
     }
-    if ($i['price'] > 0) $head .= '<meta property="product:price:amount" content="' . (int) ($i['price'] * 10) . '"><meta property="product:price:currency" content="IRR"><meta property="product:availability" content="in stock">';
+    if ($i['price'] > 0) $head .= '<meta property="product:price:amount" content="' . (int) ($i['price'] * 10) . '"><meta property="product:price:currency" content="IRR">';
     return $head;
 }
 
@@ -370,9 +373,19 @@ function ap_sp_schema($pid, $reviews = 0) {
     }
     $vp = function_exists('ap_variant_prices') ? array_values((array) ap_variant_prices($pid)) : [];
     $base = (int) get_post_meta($pid, '_ap_price', true);
-    $all = array_filter(array_merge($vp, $base > 0 ? [$base] : []));
-    if ($all) $p['offers'] = ['@type' => 'AggregateOffer', 'priceCurrency' => 'IRR', 'lowPrice' => min($all) * 10, 'highPrice' => max($all) * 10, 'offerCount' => count($all),
-        'availability' => 'https://schema.org/InStock', 'itemCondition' => 'https://schema.org/NewCondition', 'url' => $i['url'], 'seller' => ['@id' => home_url('/#organization')]];
+    // A listed price alone does not establish stock or condition.
+    $all = array_values(array_filter(array_merge($vp, [$base]), static function ($value) {
+        return is_numeric($value) && $value > 0;
+    }));
+    if ($all) {
+        $offer = ['priceCurrency' => 'IRR', 'url' => $i['url']];
+        if (min($all) == max($all)) {
+            $offer += ['@type' => 'Offer', 'price' => min($all) * 10];
+        } else {
+            $offer += ['@type' => 'AggregateOffer', 'lowPrice' => min($all) * 10, 'highPrice' => max($all) * 10];
+        }
+        $p['offers'] = $offer;
+    }
     $graph = [$p];
     $items = [];
     foreach (ap_sp_crumbs($pid) as $n => $c) $items[] = ['@type' => 'ListItem', 'position' => $n + 1, 'name' => $c[0], 'item' => $c[1]];
