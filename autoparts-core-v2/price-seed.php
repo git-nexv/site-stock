@@ -218,3 +218,55 @@ add_action('shutdown', function () {
     if ($set && function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['products']);
     delete_transient('ap_img_seed_lock');
 }, 998);
+
+/* ---------- عکسِ عمومیِ کالاهای مصرفی (به خواستِ مالک، ۱۰ دی ۱۴۰۵) ----------
+   لاستیک، روغن موتور، ضدیخ، روغن ترمز و باتری عکسِ مخصوصِ هر خودرو ندارن؛ یک عکسِ ساده‌ی بدونِ برند/نوشته
+   (assets/generic/*.jpg) برای هر نوع یک‌بار پیوست می‌شه و روی همه‌ی محصولاتِ بی‌عکسِ همون نوع می‌شینه.
+   محصولِ دارای عکس دست نمی‌خوره؛ نشانه: متای `_ap_img_src` = `generic`. پایان: option `ap_img_generic_v1`. */
+function ap_img_generic_types() {
+    return ['tires' => 'tire', 'engine-oil' => 'engine-oil', 'coolant' => 'coolant', 'brake-fluid' => 'brake-fluid', 'battery' => 'battery'];
+}
+function ap_img_generic_att($key) {
+    $atts = (array) get_option('ap_img_generic_atts', []);
+    if (!empty($atts[$key]) && get_post((int) $atts[$key])) return (int) $atts[$key];
+    $src = get_template_directory() . '/assets/generic/' . $key . '.jpg';
+    if (!is_file($src)) return 0;
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    $up = wp_upload_bits('ap-generic-' . $key . '.jpg', null, (string) file_get_contents($src));
+    if (!empty($up['error'])) return 0;
+    $att = wp_insert_attachment(['post_mime_type' => 'image/jpeg', 'post_title' => $key, 'post_status' => 'inherit'], $up['file']);
+    if (!$att || is_wp_error($att)) return 0;
+    wp_update_attachment_metadata($att, wp_generate_attachment_metadata($att, $up['file']));
+    update_post_meta($att, '_ap_trim', 'generic');
+    $atts[$key] = (int) $att;
+    update_option('ap_img_generic_atts', $atts, false);
+    return (int) $att;
+}
+add_action('shutdown', function () {
+    if (get_option('ap_img_generic_v1') || wp_doing_cron() || get_transient('ap_img_generic_lock')) return;
+    set_transient('ap_img_generic_lock', 1, 120);
+    global $wpdb;
+    $set = 0; $left = false;
+    foreach (ap_img_generic_types() as $suffix => $key) {
+        $ids = $wpdb->get_col($wpdb->prepare(
+            "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} t ON t.post_id = p.ID AND t.meta_key = '_thumbnail_id'
+             WHERE p.post_type = 'ap_product' AND p.post_status = 'publish' AND p.post_name LIKE %s AND (t.meta_value IS NULL OR t.meta_value = '' OR t.meta_value = '0') LIMIT 200",
+            '%-' . $wpdb->esc_like($suffix)));
+        if (!$ids) continue;
+        $att = ap_img_generic_att($key);
+        if (!$att) continue;
+        foreach ($ids as $pid) {
+            $pid = (int) $pid;
+            if (trim((string) get_post_meta($pid, '_ap_gallery', true)) !== '') continue;   /* عکسِ مالک */
+            set_post_thumbnail($pid, $att);
+            update_post_meta($pid, '_ap_img_src', 'generic');
+            $set++;
+        }
+        if (count($ids) >= 200) $left = true;
+    }
+    if (!$left) update_option('ap_img_generic_v1', time(), false);
+    if ($set && function_exists('ap_pub_cache_clear')) ap_pub_cache_clear(['products']);
+    delete_transient('ap_img_generic_lock');
+}, 999);
